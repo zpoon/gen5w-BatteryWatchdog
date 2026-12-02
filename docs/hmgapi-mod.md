@@ -21,8 +21,8 @@ the read interval) as well as in the app, and either place can change them:
 - The monitor copies them into its one-value files once a minute (clamped: warn
   30-90 %, drop 5-40 points, interval 60-900 s), writing only what changed and
   logging each change. A value that isn't a number keeps the last one.
-- Decode and scale aren't there: HMG-API gives the 12V as a percentage, so the
-  app hides them in HMG-API mode.
+- Decode isn't there: HMG-API gives the 12V as a percentage, so the
+  app hides it in HMG-API mode.
 - Test HA6 in `tests/test_service.sh`.
 
 ## One or the other
@@ -122,8 +122,9 @@ same signing key), so a head unit runs only one of them:
          until an HMG-API release has them, `mod.json` must not list them, or
          HMG-API refuses the mod. `charging` already fills column 12 (it's the
          same `getChargingStatus` number).
-   - [ ] after the PR is in an HMG-API release: add the four names to
-         `"vehicle": {"read": …}` in `mod.json`
+   - [x] in HMG-API since 1.1.0-beta.1: the four names are in
+         `"vehicle": {"read": …}` in `mod.json`, whose `"hmgapi"` floor is
+         `>=1.1.0`
 6. [ ] **Package:** `tools/make_hmgapi_mod.sh <HMG-API mod SDK> <key>` stages
        the mod from `battery-watchdog/` (mod.json with the version stamped,
        `svc/watchdog.sh`, the APK, icons, settings.json, LICENSE), checks its
