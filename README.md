@@ -67,6 +67,8 @@ All data stays on the head unit.
 | 2023 Kia EV6 GT AWD (US) | 260507 (`eng.vmadmin.20260507.095323`) | Expected: same firmware build as the GT-Line ([#7](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/7)) |
 | 2023 Kia EV6 GT-Line 2 AWD (Canada) | 260206 (`eng.vmadmin.20260206.060005`) | Working from 0.7.2 ([#18](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/18)) |
 | 2024 Kia EV6 Land AWD (Canada) | 260206 (`eng.vmadmin.20260206.060005`) | Working ([#19](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/19); numbers resolve by name) |
+| 2023 Kia EV6 Wind RWD (US) | 251120 (`eng.vmadmin.20251120.170936`), older firmware | Working ([#22](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/22)) |
+| 2022 Hyundai Ioniq 5 Long Range (Korea) | 260902 (`eng.vmadmin.20260902.180807`) | Working ([#21](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/21)) |
 
 Other Gen5W cars may work if their firmware provides the same values. On
 first launch the app checks your firmware automatically. Either way, please
