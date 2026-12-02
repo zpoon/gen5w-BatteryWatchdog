@@ -359,9 +359,11 @@ public class MainActivity extends Activity {
     // ---- import history -----------------------------------------------------------
     // History can come over from another copy of Battery Watchdog: the hand-over copy
     // the NEMESIS package leaves when it's removed (package/scripts/preun.sh), the
-    // NEMESIS package's state folder (when this app runs as the HMG-API mod), or the
-    // raw/ folder of an export on a USB drive. Only history moves (Importer.FILES).
+    // NEMESIS package's state folder (when this app runs as the HMG-API mod), the HMG-API
+    // mod's folder (when it runs as the NEMESIS package), or the raw/ folder of an export
+    // on a USB drive. Only history moves (Importer.FILES).
     static final String NEM_STATE_DIR = "/data/nemesis/state/battery.watchdog";
+    static final String HM_STATE_DIR = "/data/hmgapi/run/battery-watchdog/" + HM_SVC;
     static final String HANDOVER = Wipe.HANDOVER;
     static final String ASKED_IMPORT = "import_asked";
 
@@ -392,7 +394,8 @@ public class MainActivity extends Activity {
     List<Source> findSources(boolean usb) {
         List<Source> out = new ArrayList<Source>();
         String[][] local = { { HANDOVER, "Copy left by the NEMESIS version when it was removed" },
-                             { NEM_STATE_DIR, "The NEMESIS version on this head unit" } };
+                             { NEM_STATE_DIR, "The NEMESIS version on this head unit" },
+                             { HM_STATE_DIR, "The HMG-API mod on this head unit" } };
         for (String[] l : local) {
             if (l[0].equals(STATE)) continue;
             Source src = new Source(l[1], readDir(l[0]));
