@@ -1,7 +1,7 @@
 #!/bin/sh
 # Prints the build's version name and code, used to stamp the APK and the service.
 #   VERSION file          base version of the next release, e.g. 0.5.0
-#   BWD_VERSION_SUFFIX    e.g. -dev.42 for test builds (CI sets it), empty for releases
+#   BWD_VERSION_SUFFIX    e.g. -beta.42 for test builds (CI sets it), empty for releases
 #   BWD_VERSION_CODE      the build number (CI: its run number)
 #   BWD_PRERELEASE        1 for a GitHub pre-release (a beta), which ranks below its release
 # Usage: tools/version.sh name | code | pkg

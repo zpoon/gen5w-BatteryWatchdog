@@ -51,7 +51,8 @@ public class MainActivity extends Activity {
     // answers the mod's id only to a mod's own app, so that decides the mode.
     static final String HMGAPID = "/system/bin/hmgapid";
     static final String HM_SVC = "watch";
-    static final String HM_READINGS = "battery12v.soc hv.soc hv.health hv.ready charging outside_temp";
+    static final String HM_READINGS = "battery12v.soc hv.soc hv.health hv.ready charging outside_temp"
+            + " battery12v.sensor_state battery12v.sensor_invalid battery12v.sensor_error battery12v.saver";
     static String HM_MOD = null;
     static boolean hm() { return HM_MOD != null; }
 
@@ -1149,7 +1150,7 @@ public class MainActivity extends Activity {
         d.append("mode: HMG-API mod ").append(HM_MOD).append("\n");
         d.append("app: ").append(appVersion()).append("   firmware: ").append(fw).append("\n");
         d.append("services:\n").append(firstLines(hmgapid("services"), 6));
-        d.append("readings now:\n").append(firstLines(hmgapid("vehicle " + HM_READINGS), 8));
+        d.append("readings now:\n").append(firstLines(hmgapid("vehicle " + HM_READINGS), 12));
         d.append("file writes: ").append(lastWriteMethod.length() > 0 ? lastWriteMethod : "(none yet)").append("\n");
         d.append("USB folders (HMG-API):\n").append(firstLines(hmgapid("usb"), 4)).append("\n");
         String log = hmgapid("service-log " + HM_SVC);

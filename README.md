@@ -369,10 +369,10 @@ Every push to `main` is built and tested by GitHub Actions
 official Android SDK tools, and pushing a `v*` tag publishes a release.
 
 **Versions:** the `VERSION` file holds the next release's version (e.g.
-`0.5.0`). Builds from pushes are test builds, stamped `0.5.0-dev.<run>`;
+`0.5.0`). Builds from pushes are test builds, stamped `0.5.0-beta.<run>`;
 publishing a release tagged `v0.5.0` builds the plain `0.5.0`. The Android
-`versionCode` is the CI run number, so every build counts as newer than the
-last. The NEMESIS `package-version` in `NEMESIS.data` must be dotted numbers,
+`versionCode` comes from the version and the run number (`tools/version.sh`), so
+a release ranks above every test build of its version. The NEMESIS `package-version` in `NEMESIS.data` must be dotted numbers,
 so it is stamped `0.5.1` for a release and `0.5.1.<run>` for a test build.
 APKs are signed with a fixed key from the `BWD_KEYSTORE_B64` repository
 secret, so updates install in place; without it each build gets a throwaway

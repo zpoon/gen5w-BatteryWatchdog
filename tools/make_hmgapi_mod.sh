@@ -23,8 +23,8 @@
 #   battery-watchdog-<v>.zip                  the signed mod (HMG-API app, adb, HMGAPI/updates/ on a stick)
 #   battery-watchdog-<v>-nemesis.zip          for a USB stick, NEMESIS's layout
 #   battery-watchdog-<v>-nemesis-package.zip  the NEMESIS package itself (id hmgapi.battery-watchdog)
-# Version: VERSION, or VERSION-beta.<BWD_VERSION_CODE> for test builds
-# (BWD_VERSION_SUFFIX set); NEMESIS sorts a beta below its release.
+# Version: the app's (VERSION, plus BWD_VERSION_SUFFIX for test builds: -beta.<run> in CI);
+# NEMESIS sorts a beta below its release.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 S=${1:?usage: make_hmgapi_mod.sh <HMG-API mod SDK> <key file>}
@@ -43,7 +43,10 @@ APK=$ROOT/app/batterywatchdog.apk
 [ -f "$APK" ] || { echo "no $APK: run tools/build_apk.sh first"; exit 1; }
 
 BASE=$(tr -d ' \n\r' < "$ROOT/VERSION")
-if [ -n "$BWD_VERSION_SUFFIX" ]; then V="$BASE-beta.${BWD_VERSION_CODE:-1}"; else V=$BASE; fi
+# the same name as the app's (tools/version.sh name: VERSION + BWD_VERSION_SUFFIX, which CI
+# sets to -beta.<run> for test builds); HMG-API takes only -alpha.N, -beta.N or -rc.N
+V=$(BWD_VERSION_SUFFIX=$BWD_VERSION_SUFFIX sh "$ROOT/tools/version.sh" name)
+case "$V" in "$BASE"|"$BASE"-alpha.*|"$BASE"-beta.*|"$BASE"-rc.*) ;; *) echo "version $V: HMG-API takes x.y.z or x.y.z-alpha.N, -beta.N, -rc.N (set BWD_VERSION_SUFFIX to -beta.<n>)"; exit 1 ;; esac
 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 M=$W/battery-watchdog

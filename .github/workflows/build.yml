@@ -16,8 +16,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      # test builds: 0.5.0-dev.<run>; releases: plain VERSION. versionCode: tools/version.sh.
-      BWD_VERSION_SUFFIX: ${{ github.event_name == 'release' && '' || format('-dev.{0}', github.run_number) }}
+      # test builds: 0.5.0-beta.<run> (the HMG-API mod's versions allow only -alpha/-beta/-rc,
+      # so the app, the NEMESIS package and the mod all say the same); releases: plain VERSION.
+      # versionCode: tools/version.sh.
+      BWD_VERSION_SUFFIX: ${{ github.event_name == 'release' && '' || format('-beta.{0}', github.run_number) }}
       BWD_VERSION_CODE: ${{ github.run_number }}
       # a beta (GitHub pre-release) ranks below its release (tools/version.sh)
       BWD_PRERELEASE: ${{ github.event_name == 'release' && github.event.release.prerelease && '1' || '' }}
