@@ -61,4 +61,12 @@ grep -q setprop "$T/calls" && fail "P5: boot_completed was 0, leave it"
 [ -f "$T/installed" ] || fail "P5: installed"
 rm -rf "$T"; echo "  P5 boot_completed already 0: ok"
 
+# P6: the HMG-API mod is installed and on: refused before anything is installed, and logged
+T=$(mktemp -d); setup "$T"; mkdir -p "$T/mods/battery-watchdog"; echo '{}' > "$T/mods/battery-watchdog/mod.json"
+( cd "$T/stage" && BWD_HMGAPI_MODS="$T/mods" BWD_PATH="$T/bin" BWD_TMP="$T/tmp" BWD_STATE="$T/state" "$SH" "$ROOT/package/scripts/pre.sh" ) > "$T/o" 2>&1 && fail "P6: should refuse"
+grep -q "already installed as an HMG-API mod" "$T/o" || fail "P6: should say why"
+grep -q "pm install" "$T/calls" 2>/dev/null && fail "P6: installed the app anyway"
+grep -q "refused: the HMG-API mod" "$T/state/install.log" || fail "P6: logged"
+rm -rf "$T"; echo "  P6 refused while the HMG-API mod is on: ok"
+
 echo "PASS ($SH)"

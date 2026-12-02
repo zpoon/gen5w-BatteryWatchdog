@@ -15,6 +15,8 @@ IFACE=com.hkmc.telematics.hscan.tm_interface.ITM_HSCANService
 setup() {
     T=$1
     mkdir -p "$T/state" "$T/bin"
+    # the head unit's toolbox mv: no options ("mv -f a b" fails there)
+    printf '#!/bin/sh\nfor a; do case "$a" in -*) echo "failed on '"'"'$a'"'"' - No such file or directory" >&2; exit 255;; esac; done\nexec %s "$@"\n' "$(command -v mv)" > "$T/bin/mv"
     cat > "$T/bin/service" <<EOT
 #!/bin/sh
 case "\$1" in
@@ -34,7 +36,7 @@ case "\$3" in
 *)   echo "Result: Parcel(00000000 00000000   '........')";;
 esac
 EOT
-    printf '#!/bin/sh\necho "$6" >> %s/toasts\n' "$T" > "$T/bin/am"
+    printf '#!/bin/sh\necho "$*" >> %s/am\n[ "$2 $3" = "--user 0" ] || { echo "Error: no --user 0 (a broadcast to all users is refused)" >> %s/am_bad; exit 1; }\ncase "$5" in *PANEL_REFRESH) exit 0;; esac\necho "$8" >> %s/toasts\n' "$T" "$T" "$T" > "$T/bin/am"
     printf '#!/bin/sh\ncase "$1" in power) cat %s/disp;; com.hkmc.micom.datc) cat %s/datc 2>/dev/null;; esac\n' "$T" "$T" > "$T/bin/dumpsys"
     printf '#!/bin/sh\ncase "$1" in sys.boot_completed) cat %s/booted;; *) cat %s/fw;; esac\n' "$T" "$T" > "$T/bin/getprop"
     echo 1 > "$T/booted"
@@ -66,6 +68,7 @@ t_A() {
     grep -q '^temp_c=12$' "$T/state/status" || fail "A: outside temp should be 12 C"
     grep -q '^parked_min=0$' "$T/state/status" || fail "A: parked minutes should be recorded"
     grep -q ',705,12,,,,,$' "$T/state/log.csv" || fail "A: log rows should carry hv10 and temp (extras empty on known firmware)"
+    grep -q PANEL_REFRESH "$T/am" 2>/dev/null && fail "A: no panel refresh outside HMG-API"
     rm -rf "$T"; echo "  A known firmware: ok"
 }
 
@@ -195,6 +198,14 @@ t_X() {
     rm -rf "$T"; echo "  X collapses while parked: warned, counted: ok"
 }
 
+# S: an old scale_x10 file (the setting is gone) doesn't change the reading: 1 raw = 1 %
+t_S() {
+    T=$(mktemp -d); setup "$T"; echo 5 > "$T/state/scale_x10"
+    run "$T" 3
+    grep -q '00000053,830' "$T/state/log.csv" || fail "S: 0x53 should read 83.0%, whatever scale_x10 says"
+    rm -rf "$T"; echo "  S scale setting ignored: ok"
+}
+
 # O: a short stop (screen off < min_off_s) stays the same drive
 t_O() {
     T=$(mktemp -d); setup "$T"
@@ -244,16 +255,195 @@ t_M() {
     rm -rf "$T"; echo "  M no temp files: ok"
 }
 
+# ---- HMG-API mode (battery-watchdog/): readings by name through a mocked hmgapid ----
+# hm_setup <dir>: mock hmgapid answering from one file per reading ("-" = unknown)
+hm_setup() {
+    setup "$1"
+    mkdir -p "$1/hm"
+    cat > "$1/bin/hmgapid" <<EOT
+#!/bin/sh
+if [ "\$1" = setting-get ]; then cat "$1/settings.json" 2>/dev/null || echo '{}'; exit 0; fi
+[ "\$1" = vehicle ] || exit 2
+shift
+for n; do v=\$(cat "$1/hm/\$n" 2>/dev/null); echo "\$n \${v:--}"; done
+EOT
+    chmod +x "$1/bin/hmgapid"
+    echo 83 > "$1/hm/battery12v.soc"; echo 70.5 > "$1/hm/hv.soc"; echo 96 > "$1/hm/hv.health"
+    echo 1 > "$1/hm/hv.ready"; echo 0 > "$1/hm/charging"; echo 12.5 > "$1/hm/outside_temp"
+    : > "$1/logcat"
+}
+hm_run() {   # hm_run <dir> <loops>: data dir from HMG-API, no BWD_STATE
+    HMGAPI_MOD=battery-watchdog HMGAPI_DATA="$1/state" HMGAPI_MOD_DIR="$1/mod" BWD_TEST_PATH="$1/bin" BWD_TEST=1 BWD_TEST_LOOPS=$2 "$SH" "$ROOT/package/svc/watchdog.sh" > "$1/out" 2>&1
+}
+
+# HA1: readings by name, no binder calls, same log format; car off/on = two drives
+t_HA1() {
+    T=$(mktemp -d); hm_setup "$T"; echo eng.other.20990101.000000 > "$T/fw"
+    ( sleep 4; echo 0 > "$T/hm/hv.ready"; sleep 3; echo 64 > "$T/hm/battery12v.soc"; echo 1 > "$T/hm/hv.ready" ) &
+    hm_run "$T" 12; wait
+    grep -q '^state=ok' "$T/state/status" || fail "HA1: status not ok"
+    grep -q '^verify=hmgapi$' "$T/state/status" || fail "HA1: reason should be hmgapi"
+    [ ! -s "$T/calls" ] || fail "HA1: made service calls under HMG-API: $(tr '\n' ' ' < "$T/calls")"
+    grep -q '^pct10=640' "$T/state/status" || fail "HA1: last reading should be 64.0%"
+    grep -q '^hv10=705$' "$T/state/status" || fail "HA1: main battery should be 70.5%"
+    grep -q '^temp_c=12$' "$T/state/status" || fail "HA1: outside temp should be 12 C"
+    [ "$(grep -c ',start,' "$T/state/log.csv")" -eq 2 ] || fail "HA1: expected 2 drives from hv.ready"
+    grep -q ',start,83,830,96,705,12,,,,,0$' "$T/state/log.csv" || fail "HA1: first row should be 83,830,96,705,12 and charging 0"
+    grep -q 'PANEL_REFRESH -n com.nemesis.batterywatchdog/.PanelWidget' "$T/am" || fail "HA1: should refresh the panel page"
+    rm -rf "$T"; echo "  HA1 HMG-API readings: ok"
+}
+
+# HA9: files left by another user: a readable one is taken over (content kept), an
+# unreadable one is moved aside, never deleted. Needs a non-root run (CI): root can
+# write anything, so nothing would be left to take over.
+t_HA9() {
+    if [ "$(id -u)" = 0 ]; then echo "  HA9 another user's files: skipped (running as root)"; return 0; fi
+    T=$(mktemp -d); hm_setup "$T"
+    echo 75 > "$T/state/warn_pct"; chmod 444 "$T/state/warn_pct"
+    echo "1700000000 1 800 820" > "$T/state/sessions"; chmod 000 "$T/state/sessions"
+    hm_run "$T" 2
+    [ -w "$T/state/warn_pct" ] || fail "HA9: warn_pct should be this service's now"
+    grep -q 'took over warn_pct' "$T/out" || fail "HA9: should log the take-over"
+    [ -e "$T/state/sessions.unreadable" ] || fail "HA9: the unreadable sessions should be moved aside, not deleted"
+    grep -q 'moved sessions aside' "$T/out" || fail "HA9: should log the move"
+    chmod 644 "$T/state/sessions.unreadable"
+    grep -q '^1700000000 1 800 820$' "$T/state/sessions.unreadable" || fail "HA9: moved file keeps its content"
+    rm -rf "$T"; echo "  HA9 another user's files: taken over or moved aside: ok"
+}
+
+# HA2: no 12V reading from HMG-API: "waiting" for the first minutes after a start
+t_HA2() {
+    # (readings can take a minute after an install), then unverified; nothing logged
+    T=$(mktemp -d); hm_setup "$T"; rm "$T/hm/battery12v.soc"
+    hm_run "$T" 3
+    grep -q '^state=waiting' "$T/state/status" || fail "HA2: should be waiting right after a start"
+    grep -q 'no 12V reading from HMG-API' "$T/out" || fail "HA2: should log HMG-API's answer"
+    export BWD_WAIT_S=0; hm_run "$T" 3; unset BWD_WAIT_S
+    grep -q '^state=unverified' "$T/state/status" || fail "HA2: should be unverified"
+    grep -q '^verify=hmgapi_no_reading$' "$T/state/status" || fail "HA2: reason should be hmgapi_no_reading"
+    [ ! -s "$T/state/log.csv" ] || fail "HA2: logged readings without a 12V value"
+    rm -rf "$T"; echo "  HA2 no reading: unverified"
+}
+
+# HA3: decimals, negative temperature, unknown extras
+t_HA3() {
+    T=$(mktemp -d); hm_setup "$T"; echo 77.25 > "$T/hm/battery12v.soc"; echo -3.5 > "$T/hm/outside_temp"
+    rm "$T/hm/hv.soc" "$T/hm/hv.health"
+    hm_run "$T" 3
+    grep -q '^pct10=772$' "$T/state/status" || fail "HA3: 77.25 should be 772"
+    grep -q '^temp_c=-3$' "$T/state/status" || fail "HA3: -3.5 C should be -3"
+    grep -q ',start,77.25,772,,,-3,,,,,0$' "$T/state/log.csv" || fail "HA3: unknown readings should be empty columns"
+    rm -rf "$T"; echo "  HA3 decimals and unknowns: ok"
+}
+
+# HA8: -40 (the car's "no value yet", seen right after a wake) isn't a temperature; -39 is
+t_HA8() {
+    T=$(mktemp -d); hm_setup "$T"; echo -40 > "$T/hm/outside_temp"
+    hm_run "$T" 3
+    grep -q '^temp_c=$' "$T/state/status" || fail "HA8: -40 should be no temperature"
+    echo -39.5 > "$T/hm/outside_temp"; hm_run "$T" 3
+    grep -q '^temp_c=-39$' "$T/state/status" || fail "HA8: -39.5 C is a real (very cold) reading"
+    rm -rf "$T"; echo "  HA8 -40 is no reading: ok"
+}
+
+# HA4: hv.ready unknown -> falls back to the screen state
+t_HA4() {
+    T=$(mktemp -d); hm_setup "$T"; rm "$T/hm/hv.ready"
+    ( sleep 4; echo "mWakefulness=Asleep" > "$T/disp"; sleep 3; echo "mWakefulness=Awake" > "$T/disp" ) &
+    hm_run "$T" 12; wait
+    [ "$(grep -c ',start,' "$T/state/log.csv")" -eq 2 ] || fail "HA4: screen fallback should give 2 drives"
+    rm -rf "$T"; echo "  HA4 screen fallback: ok"
+}
+
+# HA5: the sensor flags and saver option, once mod.json asks for them (not before)
+t_HA5() {
+    T=$(mktemp -d); hm_setup "$T"
+    echo 1 > "$T/hm/battery12v.sensor_state"; echo 0 > "$T/hm/battery12v.sensor_invalid"
+    echo 0 > "$T/hm/battery12v.sensor_error"; echo 2 > "$T/hm/battery12v.saver"
+    mkdir -p "$T/mod"; echo '{"vehicle": {"read": ["battery12v.soc"]}}' > "$T/mod/mod.json"
+    hm_run "$T" 3
+    grep -q ',start,83,830,96,705,12,,,,,0$' "$T/state/log.csv" || fail "HA5: unlisted readings must not be asked for"
+    rm -f "$T/state/log.csv"
+    echo '{"vehicle": {"read": ["battery12v.soc", "battery12v.sensor_state", "battery12v.sensor_invalid", "battery12v.sensor_error", "battery12v.saver"]}}' > "$T/mod/mod.json"
+    hm_run "$T" 3
+    grep -q ',start,83,830,96,705,12,1,0,0,2,0$' "$T/state/log.csv" || fail "HA5: flags and saver should fill columns 8-11"
+    rm -rf "$T"; echo "  HA5 sensor flags from HMG-API: ok"
+}
+
+# G1: the HMG-API mod is installed and on -> the native copy stays idle (no
+t_G1() {
+    # calls, no log rows); turned off -> it monitors again
+    T=$(mktemp -d); setup "$T"; mkdir -p "$T/mods/battery-watchdog"; echo '{}' > "$T/mods/battery-watchdog/mod.json"
+    export BWD_HMGAPI_MODS="$T/mods"; run "$T" 3
+    grep -q '^state=other_install' "$T/state/status" || fail "G1: should be idle while the mod is on"
+    grep -q '^[0-9]*,start,' "$T/state/log.csv" 2>/dev/null && fail "G1: logged a drive while the mod is on"
+    grep -q 'stays idle' "$T/out" || fail "G1: should say why it's idle"
+    : > "$T/mods/battery-watchdog/.disabled"
+    run "$T" 4; unset BWD_HMGAPI_MODS
+    grep -q '^state=ok' "$T/state/status" || fail "G1: should monitor while the mod is turned off"
+    rm -rf "$T"; echo "  G1 idle while the HMG-API mod is on: ok"
+}
+
+# G2: the package's install check refuses only while the mod is installed and on
+t_G2() {
+    T=$(mktemp -d); mkdir -p "$T/mods/battery-watchdog"
+    BWD_HMGAPI_MODS="$T/mods" "$SH" "$ROOT/package/scripts/pre.sh" > "$T/o" 2>&1 || fail "G2: no mod should install"
+    echo '{}' > "$T/mods/battery-watchdog/mod.json"
+    BWD_HMGAPI_MODS="$T/mods" "$SH" "$ROOT/package/scripts/pre.sh" > "$T/o" 2>&1 && fail "G2: should refuse while the mod is on"
+    grep -q 'already installed as an HMG-API mod' "$T/o" || fail "G2: should say why"
+    : > "$T/mods/battery-watchdog/.disabled"
+    BWD_HMGAPI_MODS="$T/mods" "$SH" "$ROOT/package/scripts/pre.sh" > "$T/o" 2>&1 || fail "G2: a turned-off mod shouldn't block"
+    rm -rf "$T"; echo "  G2 install check: ok"
+}
+
+# G3: the mod itself never idles for its own folder
+t_G3() {
+    T=$(mktemp -d); hm_setup "$T"; mkdir -p "$T/mods/battery-watchdog"; echo '{}' > "$T/mods/battery-watchdog/mod.json"
+    export BWD_HMGAPI_MODS="$T/mods"; hm_run "$T" 3; unset BWD_HMGAPI_MODS
+    grep -q '^state=ok' "$T/state/status" || fail "G3: the mod should monitor"
+    rm -rf "$T"; echo "  G3 the mod ignores the check: ok"
+}
+
+# HA7: a refused broadcast (pop-up or panel refresh) is logged, once per kind
+t_HA7() {
+    T=$(mktemp -d); hm_setup "$T"; echo 1 > "$T/state/toast_start"
+    printf '#!/bin/sh\necho "java.lang.SecurityException: Permission Denial: not allowed"\n' > "$T/bin/am"; chmod +x "$T/bin/am"
+    hm_run "$T" 4
+    [ "$(grep -c 'toast broadcast refused: java.lang.SecurityException' "$T/out")" -eq 1 ] || fail "HA7: the refused pop-up should be logged once"
+    [ "$(grep -c 'panel broadcast refused' "$T/out")" -eq 1 ] || fail "HA7: the refused panel refresh should be logged once"
+    grep -q '^state=ok' "$T/state/status" || fail "HA7: monitoring goes on"
+    rm -rf "$T"; echo "  HA7 refused broadcasts logged: ok"
+}
+
+# HA6: settings from HMG-API's page land in the monitor's files, clamped; only changes are written
+t_HA6() {
+    T=$(mktemp -d); hm_setup "$T"
+    echo '{"enabled":true,"warn_pct":95,"drop_pct": 12 ,"toast_start":"every","interval_s":"60"}' > "$T/settings.json"
+    hm_run "$T" 3
+    [ "$(cat "$T/state/warn_pct")" = 90 ] || fail "HA6: warn_pct 95 should clamp to 90"
+    [ "$(cat "$T/state/drop_pct")" = 12 ] || fail "HA6: drop_pct should be 12"
+    [ "$(cat "$T/state/toast_start")" = 1 ] || fail "HA6: every start should be toast_start=1"
+    [ "$(cat "$T/state/interval_s")" = 60 ] || fail "HA6: interval should be 60"
+    [ "$(cat "$T/state/enabled")" = 1 ] || fail "HA6: enabled should be 1"
+    [ "$(grep -c 'from HMG-API' "$T/out")" -eq 5 ] || fail "HA6: should log each change once"
+    echo '{"enabled":false,"warn_pct":"abc"}' > "$T/settings.json"
+    hm_run "$T" 3
+    [ "$(cat "$T/state/enabled")" = 0 ] || fail "HA6: turned off in HMG-API"
+    [ "$(cat "$T/state/warn_pct")" = 90 ] || fail "HA6: a bad number keeps the last value"
+    grep -q '^state=disabled' "$T/state/status" || fail "HA6: should be disabled"
+    rm -rf "$T"; echo "  HA6 settings from HMG-API: ok"
+}
+
 # Run every case at once: each has its own temp dir, and most of their time is
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M W X; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M W X; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done
