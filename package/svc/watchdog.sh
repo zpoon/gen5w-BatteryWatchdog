@@ -56,14 +56,20 @@ cfg() { _f="$STATE/$1"; _d="$2"; if [ -r "$_f" ]; then read -r _v < "$_f" 2>/dev
 # folder is ours, so such files can be replaced: copied when readable, else
 # removed.
 take_over_state() {
+    # Files another user left here (an earlier install that ran as root or as another
+    # app user). One this service can read is copied into a file of its own; one it
+    # can't is renamed aside (<name>.unreadable), never deleted: it may be the only copy
+    # of the history. Plain mv: the head unit's toolbox mv takes no options, so the old
+    # "mv -f" failed there and the files were deleted instead.
     for _f in "$STATE"/*; do
         [ -f "$_f" ] || continue
+        case "$_f" in *.unreadable) continue ;; esac
         [ -w "$_f" ] && continue
-        if [ -r "$_f" ] && cat "$_f" > "$_f.new" 2>/dev/null && mv -f "$_f.new" "$_f" 2>/dev/null; then
+        if [ -r "$_f" ] && cat "$_f" > "$_f.new" 2>/dev/null && mv "$_f.new" "$_f" 2>/dev/null; then
             log "took over ${_f##*/} (it belonged to another user)"
         else
             rm -f "$_f.new" 2>/dev/null
-            if rm -f "$_f" 2>/dev/null; then log "removed ${_f##*/}: another user's file this service can't read"
+            if mv "$_f" "$_f.unreadable" 2>/dev/null; then log "moved ${_f##*/} aside to ${_f##*/}.unreadable: another user's file this service can't read"
             else log "can't write or replace ${_f##*/} in $STATE"; fi
         fi
     done

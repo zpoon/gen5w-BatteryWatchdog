@@ -15,6 +15,8 @@ IFACE=com.hkmc.telematics.hscan.tm_interface.ITM_HSCANService
 setup() {
     T=$1
     mkdir -p "$T/state" "$T/bin"
+    # the head unit's toolbox mv: no options ("mv -f a b" fails there)
+    printf '#!/bin/sh\nfor a; do case "$a" in -*) echo "failed on '"'"'$a'"'"' - No such file or directory" >&2; exit 255;; esac; done\nexec %s "$@"\n' "$(command -v mv)" > "$T/bin/mv"
     cat > "$T/bin/service" <<EOT
 #!/bin/sh
 case "\$1" in
@@ -291,6 +293,24 @@ t_HA1() {
     rm -rf "$T"; echo "  HA1 HMG-API readings: ok"
 }
 
+# HA9: files left by another user: a readable one is taken over (content kept), an
+# unreadable one is moved aside, never deleted. Needs a non-root run (CI): root can
+# write anything, so nothing would be left to take over.
+t_HA9() {
+    if [ "$(id -u)" = 0 ]; then echo "  HA9 another user's files: skipped (running as root)"; return 0; fi
+    T=$(mktemp -d); hm_setup "$T"
+    echo 75 > "$T/state/warn_pct"; chmod 444 "$T/state/warn_pct"
+    echo "1700000000 1 800 820" > "$T/state/sessions"; chmod 000 "$T/state/sessions"
+    hm_run "$T" 2
+    [ -w "$T/state/warn_pct" ] || fail "HA9: warn_pct should be this service's now"
+    grep -q 'took over warn_pct' "$T/out" || fail "HA9: should log the take-over"
+    [ -e "$T/state/sessions.unreadable" ] || fail "HA9: the unreadable sessions should be moved aside, not deleted"
+    grep -q 'moved sessions aside' "$T/out" || fail "HA9: should log the move"
+    chmod 644 "$T/state/sessions.unreadable"
+    grep -q '^1700000000 1 800 820$' "$T/state/sessions.unreadable" || fail "HA9: moved file keeps its content"
+    rm -rf "$T"; echo "  HA9 another user's files: taken over or moved aside: ok"
+}
+
 # HA2: no 12V reading from HMG-API: "waiting" for the first minutes after a start
 t_HA2() {
     # (readings can take a minute after an install), then unverified; nothing logged
@@ -418,12 +438,12 @@ t_HA6() {
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done
