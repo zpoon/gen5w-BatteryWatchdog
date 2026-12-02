@@ -63,9 +63,9 @@ def load_rows(folder):
                         t, ev, p10 = int(r[0]), r[1], int(r[3])
                     except ValueError:
                         continue
-                    if t <= 0 or p10 < 0:
+                    if t <= 0 or p10 <= 0:   # 0: no reading (older versions logged it as 0%)
                         continue
-                    hv = int(r[5]) / 10 if len(r) > 5 and r[5].strip().lstrip("-").isdigit() else None
+                    hv = int(r[5]) / 10 if len(r) > 5 and r[5].strip().lstrip("-").isdigit() and int(r[5]) > 0 else None
                     tc = int(r[6]) if len(r) > 6 and r[6].strip().lstrip("-").isdigit() else None
                     rows.append((t, ev, p10 / 10, hv, tc))
         if rows:
