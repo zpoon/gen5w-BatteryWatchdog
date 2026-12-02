@@ -635,7 +635,7 @@ public class MainActivity extends Activity {
         int hv = parse(kv(status, "hv10"), -1);
         int tc = parse(kv(status, "temp_c"), Integer.MIN_VALUE);
         StringBuilder cx = new StringBuilder();
-        if (hv >= 0) cx.append("Main battery ").append(fmt10(hv)).append("%");
+        if (hv > 0) cx.append("Main battery ").append(fmt10(hv)).append("%");
         if (tc != Integer.MIN_VALUE) {
             if (cx.length() > 0) cx.append("\n");
             cx.append("Outside ").append(Math.round(tc * 9 / 5f + 32)).append("°F");
@@ -736,7 +736,7 @@ public class MainActivity extends Activity {
             String[] f = line.trim().split("\\s+");
             if (f.length < 4) continue;
             long st = parseL(f[0], 0); int min = parse(f[1], -1), sp = parse(f[2], -1), ep = parse(f[3], -1);
-            if (st <= 0 || min < 0 || sp < 0 || ep < 0) continue;
+            if (st <= 0 || min < 0 || sp <= 0 || ep <= 0) continue;   // 0: an old no-reading
             add(out, new long[] { st, st + min * 60L, sp, ep }, minOff);
         }
         String[] ss = kv(status, "session_start").split(" ");
@@ -1336,10 +1336,10 @@ public class MainActivity extends Activity {
             long ts = parseL(f[0], 0);
             if (ts <= 0) continue;
             int p = parse(f[3], -1);
-            String hv = f.length > 5 && parse(f[5], -1) >= 0 ? fmt10(parse(f[5], -1)) : "";
+            String hv = f.length > 5 && parse(f[5], -1) > 0 ? fmt10(parse(f[5], -1)) : "";   // 0: no reading
             String tf = f.length > 6 && f[6].trim().length() > 0 ? String.valueOf(Math.round(parse(f[6], 0) * 9 / 5f + 32)) : "";
             rd.append(t.format(new Date(ts * 1000))).append(',').append(f[1]).append(',')
-              .append(p >= 0 ? fmt10(p) : "").append(',').append(hv).append(',').append(tf).append(',')
+              .append(p > 0 ? fmt10(p) : "").append(',').append(hv).append(',').append(tf).append(',')
               .append(f.length > 4 ? f[4] : "").append(',').append(f[2]);
             for (int k = 7; k <= 11; k++) rd.append(',').append(f.length > k ? f[k] : "");
             rd.append('\n');
@@ -1354,7 +1354,7 @@ public class MainActivity extends Activity {
             String[] f = line.trim().split("\\s+");
             if (f.length < 4) continue;
             long st = parseL(f[0], 0); int min = parse(f[1], -1), sp = parse(f[2], -1), ep = parse(f[3], -1);
-            if (st <= 0 || min < 0 || sp < 0 || ep < 0) continue;
+            if (st <= 0 || min < 0 || sp <= 0 || ep <= 0) continue;   // 0: an old no-reading
             String parked = prevEnd > 0 && st > prevEnd ? String.valueOf((st - prevEnd) / 60) : "";
             String pchg = prevEnd > 0 && st > prevEnd ? fmtSigned10(sp - prevEndPct) : "";
             dv.append(t.format(new Date(st * 1000))).append(',').append(min).append(',').append(fmt10(sp)).append(',')

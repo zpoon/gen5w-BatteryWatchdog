@@ -326,13 +326,19 @@ whole() {   # "-3.5" / "12" -> -3 / 12 (whole degrees, toward zero); nothing if 
 }
 
 SOH_RAW=""; HV10=""; TEMP_C=""
+# A 12V of 0 is no reading, not an empty battery: with the car on, the head unit
+# can't be running on a 0% 12V. Some cars' firmware never fills the value in
+# (seen on a 2024 Kia Niro, which isn't an EV), and right after a long sleep it can
+# be empty for a while. Counted as valid, it gave "12V battery low: 0.0%" and could
+# count as a collapse while parked. The same for the main battery: 0 is no reading
+# (and a car without one, like the Niro, never has one).
 sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
     S_RAW=""; S_PCT10=-1
     if [ -n "$HMGAPI" ]; then
         hm_read
         S_RAW=$HM_SOC; S_PCT10=$(tenths "$HM_SOC")
-        [ "$S_PCT10" -le 1000 ] || S_PCT10=-1
-        _h=$(tenths "$HM_HV"); if [ "$_h" -ge 0 ] && [ "$_h" -le 1000 ]; then HV10=$_h; fi
+        { [ "$S_PCT10" -gt 0 ] && [ "$S_PCT10" -le 1000 ]; } || S_PCT10=-1
+        _h=$(tenths "$HM_HV"); if [ "$_h" -gt 0 ] && [ "$_h" -le 1000 ]; then HV10=$_h; fi
         case "$HM_SOH" in ''|*[!0-9]*) ;; *) SOH_RAW=$HM_SOH;; esac
         _t=$(whole "$HM_TEMP")
         if [ -n "$_t" ] && in_range_c "$_t"; then TEMP_C=$_t; TEMP_SRC=hmgapi; TEMP_T=$(now)
@@ -346,13 +352,16 @@ sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
     _try=0
     while [ "$_try" -lt 5 ]; do
         [ -n "$TX_SOC" ] || break
-        if call_word "$TX_SOC"; then S_RAW=$RAW; S_PCT10=$(decode "$RAW"); [ "$S_PCT10" -ge 0 ] && break; fi
+        if call_word "$TX_SOC"; then
+            S_RAW=$RAW; S_PCT10=$(decode "$RAW"); [ "$S_PCT10" -eq 0 ] && S_PCT10=-1
+            [ "$S_PCT10" -gt 0 ] && break
+        fi
         _try=$((_try + 1)); sleep 2
     done
     if [ -n "$TX_SOH" ] && call_word "$TX_SOH"; then SOH_RAW=$(hex2dec "$RAW"); fi
     if [ -n "$TX_HVSOC" ] && call_word "$TX_HVSOC"; then
         _h=$(float10 "$RAW")
-        if [ "$_h" -ge 0 ] && [ "$_h" -le 1000 ]; then HV10=$_h; fi
+        if [ "$_h" -gt 0 ] && [ "$_h" -le 1000 ]; then HV10=$_h; fi
     fi
     # 12V battery sensor flags and context, logged raw (meaning not settled yet);
     # only called when their numbers were resolved by name for this firmware
@@ -512,7 +521,7 @@ session_start() {   # reason
     # dip_drop points or more. A failing battery showed this several times in the weeks
     # before it died, each time looking fine again after the next drive.
     DIP=0; _pe=-1
-    [ -n "$PE_P" ] && [ "$PE_P" -ge 0 ] 2>/dev/null && _pe=$PE_P
+    [ -n "$PE_P" ] && [ "$PE_P" -gt 0 ] 2>/dev/null && _pe=$PE_P   # 0: an old no-reading
     if [ "$S_PCT10" -lt $((DIP_PCT * 10)) ] && { [ "$_pe" -lt 0 ] || [ "$_pe" -ge $((DIP_PCT * 10)) ]; }; then DIP=1; fi
     [ "$_pe" -ge 0 ] && [ $((_pe - S_PCT10)) -ge $((DIP_DROP * 10)) ] && DIP=1
     if [ "$DIP" = 1 ]; then
@@ -527,7 +536,7 @@ session_start() {   # reason
     else
         [ "$S_PCT10" -lt $((WARN_PCT * 10)) ] && WARN_TEXT="12V battery low: $(fmt10 "$S_PCT10")%"
     fi
-    if [ -n "$PE_P" ] && [ "$PE_P" -ge 0 ] 2>/dev/null; then
+    if [ -n "$PE_P" ] && [ "$PE_P" -gt 0 ] 2>/dev/null; then
         DROP=$((PE_P - S_PCT10))
         # how long it sat since the last sample of the previous drive
         if [ "$PE_T" -gt 0 ] 2>/dev/null && [ "$SESS_T" -gt "$PE_T" ]; then
@@ -539,7 +548,7 @@ session_start() {   # reason
             W="12V dropped $(fmt10 "$DROP") pts while parked: $(fmt10 "$PE_P")% -> $(fmt10 "$S_PCT10")%"
             WARN_TEXT=${WARN_TEXT:+$WARN_TEXT; }$W
         fi
-        if [ -n "$PS_P" ] && [ "$PS_P" -ge 0 ] 2>/dev/null && [ "$PS_T" -gt 0 ] 2>/dev/null && [ "$PE_T" -gt "$PS_T" ] 2>/dev/null; then
+        if [ -n "$PS_P" ] && [ "$PS_P" -gt 0 ] 2>/dev/null && [ "$PS_T" -gt 0 ] 2>/dev/null && [ "$PE_T" -gt "$PS_T" ] 2>/dev/null; then
             DRIVE_MIN=$(( (PE_T - PS_T) / 60 ))
             REC=$((PE_P - PS_P))
             PREV_LINE="$PS_T $DRIVE_MIN $PS_P $PE_P"
@@ -588,7 +597,7 @@ verify() {
     if [ -n "$HMGAPI" ]; then
         # HMG-API's map for this car resolves the readings; no numbers here
         hm_read
-        if [ "$(tenths "$HM_SOC")" -ge 0 ]; then VERIFIED=1; VERIFY_WHY=hmgapi; HM_ERR=""
+        if [ "$(tenths "$HM_SOC")" -gt 0 ]; then VERIFIED=1; VERIFY_WHY=hmgapi; HM_ERR=""
         else
             VERIFY_WHY=hmgapi_no_reading
             # HMG-API's own answer, for Diagnostics: a value of "-", "not declared in
@@ -732,7 +741,7 @@ while :; do
         sample
         append sample "$S_RAW" "$S_PCT10"
         LAST_SAMPLE=$T
-        if [ "$S_PCT10" -ge 0 ]; then put "$STATE/last" "$(now) $S_PCT10"; write_status ok; panel_refresh; fi
+        if [ "$S_PCT10" -gt 0 ]; then put "$STATE/last" "$(now) $S_PCT10"; write_status ok; panel_refresh; fi
     fi
 
     [ "$DISP" != "$PREV_DISP" ] && log "display $PREV_DISP -> $DISP"
