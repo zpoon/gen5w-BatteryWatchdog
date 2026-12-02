@@ -1,4 +1,4 @@
-# Battery Watchdog as an HMG-API mod (work in progress)
+# Battery Watchdog as an HMG-API mod
 
 A second way to install Battery Watchdog, for cars running
 [HMG-API](https://github.com/Open-HMG/HMG-API). The NEMESIS package in
@@ -140,14 +140,25 @@ same signing key), so a head unit runs only one of them:
    - [x] CI builds the mod with the HMG-API mod SDK that `hmgapi-sdk.json` pins
          (a release asset, sha256 checked; `tools/get_hmgapi_sdk.sh`, which also
          works locally); skipped (with a notice) without the secret. Bumping the
-         SDK is a change to `hmgapi-sdk.json`. Not attached to releases yet.
-   - [ ] catalogue PR (`tools/catalog.py add` in HMG-API) to be listed as a trusted author
-   - [ ] the NEMESIS Battery Watchdog (`battery.watchdog`) and this mod must not
-         both be installed: both install the same app. Remove the NEMESIS one
-         first. Its history stays in `/data/nemesis/state/battery.watchdog`
-         (Export to USB first to keep a copy); it isn't moved over yet.
-7. [ ] **Test** on a car with HMG-API (the maintainer's Ioniq 5 US 260507, which
-       HMG-API lists as "waiting for a check on a car").
+         SDK is a change to `hmgapi-sdk.json`. A final release (not a GitHub
+         pre-release) gets the three mod files attached, and its run's summary
+         prints the catalogue command (below).
+   - [ ] catalogue PR in Open-HMG/HMG-API, after a final release: download
+         `battery-watchdog-<v>.zip` from the release, then in HMG-API run the
+         command the release run printed (`tools/catalog.py add <zip> --download
+         <release URL> --repo https://github.com/zpoon/gen5w-BatteryWatchdog`).
+         It writes `catalog/battery-watchdog.json` and lists the author key
+         (`49624245-…`, "zpoon") in `maps/authors.json`, so owners install without
+         the unknown-author warning once a HMG-API release carries the list.
+         `tools/catalog.py check --download` must pass. Later versions are only a
+         version bump of the entry, which HMG-API's Catalogue auto-merge takes.
+   - [x] the NEMESIS Battery Watchdog (`battery.watchdog`) and this mod must not
+         both be installed: both install the same app. Remove the one you have
+         first; the other offers to import its history (the hand-over copy, or
+         the other version's folder).
+7. [x] **Test** on a car with HMG-API: the maintainer's Ioniq 5 (US, now on
+       260903), HMG-API 1.1.0, 0.7.2-beta.124/125 (Dec 2, 2026): readings,
+       settings from HMG-API, history import, USB export, tile and panel page.
 
 ## Open questions
 

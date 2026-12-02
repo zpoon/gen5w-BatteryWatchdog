@@ -73,8 +73,9 @@ the table can grow. If it shows **Paused**, see [Safety](#safety).
 
 ## Requirements
 
-- A Gen5W head unit with **NEMESIS** installed. NEMESIS is the community
-  package manager for these head units; this project doesn't install it.
+- A Gen5W head unit with **NEMESIS** installed, or **HMG-API 1.1.0 or newer**
+  for the HMG-API mod. Both are community tools for these head units; this
+  project installs neither.
 - A USB drive formatted FAT32 or exFAT, unless you install from the Package
   Store.
 
@@ -100,13 +101,26 @@ install the new USB bundle over the top and confirm the update. NEMESIS 1.15
 and older can't update a package in place, so [uninstall](#uninstall) first,
 then install the new version. Settings and history are kept either way.
 
-**With HMG-API:** Battery Watchdog also comes as an HMG-API mod, which reads
-the car through HMG-API instead of the firmware-specific numbers. Install one
-or the other, not both: they share the app. The NEMESIS package won't install
-while the mod is installed and turned on, and if the mod is added later, the
-package's monitor stays idle and the app says so. To switch, uninstall the one
-you have first. History doesn't move between them: export it first if you
-want to keep it.
+**With HMG-API (1.1.0 or newer):** Battery Watchdog also comes as an HMG-API
+mod, which reads the car by name through HMG-API instead of the firmware-specific
+numbers, and adds a **Battery** tile to the app menu and a **12V battery** page
+for the split-screen panel. Its settings show on HMG-API's page for the mod too.
+
+1. Download `battery-watchdog-<version>.zip` from the
+   [latest release](../../releases/latest). Don't unzip it.
+2. Put it in a folder `HMGAPI/updates/` on a USB drive, plug the drive in, open
+   the **HMG-API** app and tap **Check USB updates**, then Battery Watchdog.
+3. Back on the main screen, tap **Apply changes**.
+
+It's also in HMG-API's list of community mods once that's updated, and comes as a
+NEMESIS package that installs it through HMG-API
+(`battery-watchdog-<version>-nemesis.zip`, for a USB drive).
+
+Install one or the other, not both: they share the app. The NEMESIS package won't
+install while the mod is installed and turned on, and if the mod is added later,
+the package's monitor stays idle and the app says so. To switch, uninstall the
+one you have first; the other version then offers to import your history (see
+[Importing history](#importing-history)).
 
 ## Using it
 
@@ -208,6 +222,7 @@ the HMG-API version or after a reset. It looks in:
 - the copy the NEMESIS version leaves when it's uninstalled (from 0.7.2 on, in
   `/data/local/tmp/battery.watchdog-history/`: history only, no settings);
 - the NEMESIS version's own folder on this head unit, if this app can read it;
+- the HMG-API mod's folder on this head unit (in the NEMESIS version);
 - exports on a USB drive (`BatteryWatchdog-export-…` folders, newest first).
 
 The history is added in date order to what's already here, and nothing is

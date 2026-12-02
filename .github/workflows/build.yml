@@ -17,9 +17,10 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # test builds: 0.5.0-beta.<run> (the HMG-API mod's versions allow only -alpha/-beta/-rc,
-      # so the app, the NEMESIS package and the mod all say the same); releases: plain VERSION.
+      # so the app, the NEMESIS package and the mod all say the same); releases and v* tag
+      # pushes: plain VERSION (a tag push may attach to the release too, so it builds the same).
       # versionCode: tools/version.sh.
-      BWD_VERSION_SUFFIX: ${{ github.event_name == 'release' && '' || format('-beta.{0}', github.run_number) }}
+      BWD_VERSION_SUFFIX: ${{ (github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')) && '' || format('-beta.{0}', github.run_number) }}
       BWD_VERSION_CODE: ${{ github.run_number }}
       # a beta (GitHub pre-release) ranks below its release (tools/version.sh)
       BWD_PRERELEASE: ${{ github.event_name == 'release' && github.event.release.prerelease && '1' || '' }}
@@ -167,22 +168,38 @@ jobs:
             dist/battery-watchdog-*.zip
             app/batterywatchdog.apk
 
+      # The HMG-API mod goes on a final release only: HMG-API's catalogue lists finals, and a
+      # GitHub pre-release here is built under the plain VERSION, the final's own version.
       - name: Attach files to the release
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
+          PRE: ${{ github.event.release.prerelease }}
         run: |
           TAG="${{ github.event.release.tag_name }}"
           [ "${TAG#v}" = "$(tr -d ' \n\r' < VERSION)" ] || { echo "::error::tag $TAG doesn't match VERSION $(cat VERSION)"; exit 1; }
-          gh release upload "${{ github.event.release.tag_name }}" --clobber \
-            dist/gen5w-BatteryWatchdog-USB.zip dist/battery.watchdog.zip app/batterywatchdog.apk
+          set -- dist/gen5w-BatteryWatchdog-USB.zip dist/battery.watchdog.zip app/batterywatchdog.apk
+          if [ "$PRE" != true ]; then set -- "$@" dist/battery-watchdog-*.zip; fi
+          gh release upload "$TAG" --clobber "$@"
 
       - name: Attach to release (tag pushes)
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --generate-notes \
-            dist/gen5w-BatteryWatchdog-USB.zip dist/battery.watchdog.zip app/batterywatchdog.apk \
-          || gh release upload "$GITHUB_REF_NAME" --clobber \
-            dist/gen5w-BatteryWatchdog-USB.zip dist/battery.watchdog.zip app/batterywatchdog.apk
+          set -- dist/gen5w-BatteryWatchdog-USB.zip dist/battery.watchdog.zip app/batterywatchdog.apk dist/battery-watchdog-*.zip
+          gh release create "$GITHUB_REF_NAME" --generate-notes "$@" \
+          || gh release upload "$GITHUB_REF_NAME" --clobber "$@"
+
+      # What a HMG-API maintainer runs, in HMG-API, to list this release in its catalogue
+      # (tools/catalog.py add: catalog/battery-watchdog.json and the author key).
+      - name: The HMG-API catalogue command
+        if: github.event_name == 'release' && !github.event.release.prerelease
+        run: |
+          V=$(tr -d ' \n\r' < VERSION)
+          Z=dist/battery-watchdog-$V.zip
+          [ -f "$Z" ] || { echo "::notice title=HMG-API catalogue::no $Z (no HMGAPI_MOD_KEY secret?)"; exit 0; }
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/${{ github.event.release.tag_name }}/battery-watchdog-$V.zip"
+          cmd="tools/catalog.py add battery-watchdog-$V.zip --download $url --repo https://github.com/$GITHUB_REPOSITORY"
+          echo "$cmd"
+          { echo "### HMG-API catalogue"; echo; echo "In HMG-API, with the zip downloaded from this release:"; echo; echo '```'; echo "$cmd"; echo '```'; echo; echo "sha256: \`$(sha256sum "$Z" | cut -d' ' -f1)\`"; } >> "$GITHUB_STEP_SUMMARY"
