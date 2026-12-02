@@ -1,7 +1,7 @@
 # Battery Watchdog as an HMG-API mod (work in progress)
 
 A second way to install Battery Watchdog, for cars running
-[HMG-API](https://github.com/VysseCodes/HMG-API). The NEMESIS package in
+[HMG-API](https://github.com/Open-HMG/HMG-API). The NEMESIS package in
 `package/` stays as it is. Both are built from this repo.
 
 With HMG-API, the mod reads the car through named readings
@@ -108,7 +108,7 @@ same signing key), so a head unit runs only one of them:
    - [ ] check on the car: the tile pictures in the app menu (day and night),
          and the page in the split-screen editor and panel
 5. [ ] **Upstream (HMG-API PR):** branch `battery12v-sensor-readings` on
-       zpoon/HMG-API, for a PR to VysseCodes/HMG-API.
+       zpoon/HMG-API; the readings are in Open-HMG/HMG-API now.
    - [x] readings `battery12v.sensor_state`, `battery12v.sensor_invalid`,
          `battery12v.sensor_error` (`getBATSNSRState`/`Invalid`/`Error`) and
          `battery12v.saver` (`get_BAT_AuxBattOpt`), raw; hook points in the
@@ -124,10 +124,11 @@ same signing key), so a head unit runs only one of them:
          same `getChargingStatus` number).
    - [ ] after the PR is in an HMG-API release: add the four names to
          `"vehicle": {"read": …}` in `mod.json`
-6. [ ] **Package:** `tools/make_hmgapi_mod.sh <HMG-API checkout> <key>` stages
-       the mod (mod.json with the version stamped, `svc/watchdog.sh`, the APK,
-       icons, LICENSE), checks its scripts, signs it with HMG-API's
-       `tools/mkmodpkg.sh` and wraps it with `tools/mknemesismod.sh`:
+6. [ ] **Package:** `tools/make_hmgapi_mod.sh <HMG-API mod SDK> <key>` stages
+       the mod from `battery-watchdog/` (mod.json with the version stamped,
+       `svc/watchdog.sh`, the APK, icons, settings.json, LICENSE), checks its
+       scripts and its `"hmgapi"` floor, signs it with the SDK's
+       `bin/mkmodpkg.sh` and wraps it with `bin/mknemesismod.sh`:
        `dist/battery-watchdog-<v>.zip` (the mod),
        `battery-watchdog-<v>-nemesis.zip` (USB stick) and
        `battery-watchdog-<v>-nemesis-package.zip` (NEMESIS package
@@ -135,8 +136,10 @@ same signing key), so a head unit runs only one of them:
        `<VERSION>-beta.<run>`, which NEMESIS sorts below the release.
    - [x] mod-signing key made (mod UUID `49624245-2eef-8b12-b385-823361d61309`);
          kept by the maintainer, backed up, in the `HMGAPI_MOD_KEY` secret
-   - [x] CI builds the mod with HMG-API's tools pinned to a commit; skipped
-         (with a notice) without the secret. Not attached to releases yet.
+   - [x] CI builds the mod with the HMG-API mod SDK that `hmgapi-sdk.json` pins
+         (a release asset, sha256 checked; `tools/get_hmgapi_sdk.sh`, which also
+         works locally); skipped (with a notice) without the secret. Bumping the
+         SDK is a change to `hmgapi-sdk.json`. Not attached to releases yet.
    - [ ] catalogue PR (`tools/catalog.py add` in HMG-API) to be listed as a trusted author
    - [ ] the NEMESIS Battery Watchdog (`battery.watchdog`) and this mod must not
          both be installed: both install the same app. Remove the NEMESIS one

@@ -46,7 +46,7 @@ public class MainActivity extends Activity {
     static final String NEM = "/system/xbin/nemesis";
 
     // ---- HMG-API mode ----------------------------------------------------------
-    // As an HMG-API mod (hmgapi-mod/mod.json) the service "watch" runs as this
+    // As an HMG-API mod (battery-watchdog/mod.json) the service "watch" runs as this
     // app's user, with its folder at /data/hmgapi/run/<mod>/watch. `hmgapid whoami`
     // answers the mod's id only to a mod's own app, so that decides the mode.
     static final String HMGAPID = "/system/bin/hmgapid";
@@ -1275,7 +1275,7 @@ public class MainActivity extends Activity {
     }
 
     static final String NO_USB = "No USB drive found. Insert a FAT32 or exFAT drive and try again.";
-    /** HMG-API mode: the folder on the stick this app may use (hmgapi-mod/mod.json "usb") */
+    /** HMG-API mode: the folder on the stick this app may use (battery-watchdog/mod.json "usb") */
     static final String HM_USB_DIR = "BatteryWatchdog";
 
     String noUsb() {
@@ -1721,7 +1721,7 @@ public class MainActivity extends Activity {
     }
 
     // ---- settings kept by HMG-API (the mod) ------------------------------------
-    // HMG-API stores them (its page for the mod comes from hmgapi-mod/settings.json);
+    // HMG-API stores them (its page for the mod comes from battery-watchdog/settings.json);
     // the monitor copies them into its files once a minute. The app reads them from
     // HMG-API and saves to both, so either place can change them.
 

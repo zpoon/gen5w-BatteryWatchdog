@@ -15,7 +15,7 @@
 # stdout is captured by NEMESIS:  nemesis log service battery.watchdog/watch
 # Config: one-value files in $STATE (written by the app / post.sh).
 #
-# Under HMG-API (the mod in hmgapi-mod/: $HMGAPI_MOD set, hmgapid present) the
+# Under HMG-API (the mod in battery-watchdog/: $HMGAPI_MOD set, hmgapid present) the
 # same script reads the car through HMG-API's named readings instead
 # (`hmgapid vehicle battery12v.soc hv.soc ...`): no transaction numbers, no
 # firmware list, no temperature hunting, and "car on" (hv.ready) marks drives.
@@ -394,7 +394,7 @@ write_status() {   # state
 }
 
 # ---- settings from HMG-API (the mod) -----------------------------------------
-# The owner sets them on HMG-API's page for the mod (hmgapi-mod/settings.json) or in
+# The owner sets them on HMG-API's page for the mod (battery-watchdog/settings.json) or in
 # the app, which saves to HMG-API too. Once a minute they're copied into the
 # one-value files load_cfg reads, clamped, and only when they changed.
 json_val() {   # json key -> the value as text (quotes dropped), or nothing

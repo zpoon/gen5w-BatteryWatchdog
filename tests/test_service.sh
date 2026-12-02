@@ -245,7 +245,7 @@ t_M() {
     rm -rf "$T"; echo "  M no temp files: ok"
 }
 
-# ---- HMG-API mode (hmgapi-mod/): readings by name through a mocked hmgapid ----
+# ---- HMG-API mode (battery-watchdog/): readings by name through a mocked hmgapid ----
 # hm_setup <dir>: mock hmgapid answering from one file per reading ("-" = unknown)
 hm_setup() {
     setup "$1"

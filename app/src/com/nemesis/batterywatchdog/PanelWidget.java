@@ -21,7 +21,7 @@ import java.io.InputStreamReader;
 
 /**
  * Battery Watchdog's page in the car's right-hand split-screen panel. HMG-API shows
- * it there because hmgapi-mod/mod.json lists it under provides.panel (an ordinary
+ * it there because battery-watchdog/mod.json lists it under provides.panel (an ordinary
  * Android app widget). It shows what the service last wrote to its status file:
  * the 12V %, main battery and outside temperature, the parked drop before this
  * drive and any warning. The service sends REFRESH after each reading; a tap opens

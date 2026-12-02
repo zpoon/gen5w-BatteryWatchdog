@@ -2,7 +2,7 @@
 """Draw the launcher icon (a car battery with a heartbeat line, on the app's
 green) at four densities: python3 tools/make_icon.py app/res
 With --glyph <file.png>: only the battery and line, white on transparent, for
-HMG-API's tools/mkicon.sh (the car's own tile style; see hmgapi-mod/README.md).
+HMG-API's tools/mkicon.sh (the car's own tile style; see docs/hmgapi-mod.md).
 Needs Pillow. The PNGs are committed, so the build doesn't need this."""
 from PIL import Image, ImageDraw
 import sys, os
