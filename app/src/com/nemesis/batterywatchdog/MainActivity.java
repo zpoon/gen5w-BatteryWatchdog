@@ -104,7 +104,7 @@ public class MainActivity extends Activity {
     }
 
     boolean enabled = true, toastStart = false;
-    int warnPct = 60, dropPct = 15, decode = 1, scaleX10 = 10, interval = 300;
+    int warnPct = 60, dropPct = 15, decode = 1, interval = 300;
 
     // home
     View home;
@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
     // settings
     View settings;
     TextView savedLabel, rawLabel, toolOut;
-    Seg enSeg, popSeg, intSeg, decSeg, scaleSeg;
+    Seg enSeg, popSeg, intSeg, decSeg;
     Stepper warnStep, dropStep;
     TextView overrideBtn;
 
@@ -275,15 +275,12 @@ public class MainActivity extends Activity {
         s.addView(caption("Read every (screen on)"));
         intSeg = new Seg(new String[] { "1 min", "5 min", "15 min" }, new Setter() { public void set(int i) { interval = INTERVALS[i]; changed(); } });
         s.addView(intSeg.row);
-        // decode and scale only matter for the raw value the NEMESIS package reads;
+        // decoding only matters for the raw value the NEMESIS package reads;
         // HMG-API gives the 12V as a percentage
         LinearLayout raw = column();
         raw.addView(caption("Decode the value as"));
         decSeg = new Seg(DECODE, new Setter() { public void set(int i) { decode = i; changed(); } });
         raw.addView(decSeg.row);
-        raw.addView(caption("Scale"));
-        scaleSeg = new Seg(new String[] { "1 raw = 1 %", "1 raw = 0.5 %" }, new Setter() { public void set(int i) { scaleX10 = i == 0 ? 10 : 5; changed(); } });
-        raw.addView(scaleSeg.row);
         if (hm()) raw.setVisibility(View.GONE);
         s.addView(raw);
         s.addView(tool("Read sensor now", new View.OnClickListener() { public void onClick(View v) { readNow(); } }));
@@ -1221,7 +1218,7 @@ public class MainActivity extends Activity {
     static final String[] USB_ROOTS = { "/storage/usb0", "/storage/usb1", "/storage/usb2",
             "/mnt/media_rw/usb0", "/mnt/media_rw/usb1" };
     static final String[] STATE_FILES = { "log.csv", "log.old.csv", "sessions", "warnings", "dips", "status", "txn",
-            "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start", "decode", "scale_x10" };
+            "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start", "decode" };
 
     void exportToUsb() {
         new AlertDialog.Builder(this).setTitle("Export to USB")
@@ -1715,7 +1712,6 @@ public class MainActivity extends Activity {
         warnPct    = clamp(readInt("warn_pct", 60), 30, 90);
         dropPct    = clamp(readInt("drop_pct", 15), 5, 40);
         decode     = clamp(readInt("decode", 1), 0, 2);
-        scaleX10   = readInt("scale_x10", 10) == 5 ? 5 : 10;
         interval   = readInt("interval_s", 300);
         if (hm()) loadHmSettings();
     }
@@ -1764,7 +1760,6 @@ public class MainActivity extends Activity {
             + "; echo " + warnPct + " > " + STATE + "/warn_pct"
             + "; echo " + dropPct + " > " + STATE + "/drop_pct"
             + "; echo " + decode + " > " + STATE + "/decode"
-            + "; echo " + scaleX10 + " > " + STATE + "/scale_x10"
             + "; echo " + interval + " > " + STATE + "/interval_s";
         String r = runRoot(cmd);
         if (r.startsWith("ERR")) return r;
@@ -1777,7 +1772,6 @@ public class MainActivity extends Activity {
         int i = 0; while (i < INTERVALS.length && INTERVALS[i] != interval) i++;
         intSeg.select(i);                   // none lit if the file holds another value
         decSeg.select(decode);
-        scaleSeg.select(scaleX10 == 10 ? 0 : 1);
         warnStep.show(warnPct);
         dropStep.show(dropPct);
     }

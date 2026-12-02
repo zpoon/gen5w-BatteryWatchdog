@@ -196,6 +196,14 @@ t_X() {
     rm -rf "$T"; echo "  X collapses while parked: warned, counted: ok"
 }
 
+# S: an old scale_x10 file (the setting is gone) doesn't change the reading: 1 raw = 1 %
+t_S() {
+    T=$(mktemp -d); setup "$T"; echo 5 > "$T/state/scale_x10"
+    run "$T" 3
+    grep -q '00000053,830' "$T/state/log.csv" || fail "S: 0x53 should read 83.0%, whatever scale_x10 says"
+    rm -rf "$T"; echo "  S scale setting ignored: ok"
+}
+
 # O: a short stop (screen off < min_off_s) stays the same drive
 t_O() {
     T=$(mktemp -d); setup "$T"
@@ -410,12 +418,12 @@ t_HA6() {
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done

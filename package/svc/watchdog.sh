@@ -186,10 +186,10 @@ decode() {   # RAW -> tenths of a percent, or -1
     fi
     if [ "$_mode" = "2" ]; then
         _v=$(float10 "$1"); [ "$_v" -lt 0 ] && { echo -1; return; }
-        _p=$(( _v * SCALE / 10 ))
+        _p=$_v
     else
         [ "$_b" -lt 0 ] && { echo -1; return; }
-        _p=$(( _b * SCALE ))
+        _p=$(( _b * 10 ))   # 1 raw = 1 %
     fi
     if [ "$_p" -lt 0 ] || [ "$_p" -gt 1000 ]; then echo -1; else echo "$_p"; fi
 }
@@ -446,7 +446,6 @@ load_cfg() {
     DIP_DROP=$(cfg dip_drop 50)     # or by this many points or more
     DIP_DAYS=$(cfg dip_days 30)     # collapses counted over this many days
     DECODE=$(cfg decode 1)        # 0 auto, 1 int = probe-confirmed, 2 float
-    SCALE=$(cfg scale_x10 10)     # % per raw unit, x10: 10 = 1 %, 5 = 0.5 %
     TOAST_START=$(cfg toast_start 0)
     MAX_LINES=$(cfg max_lines 4000)
     POLL=$(cfg poll_s 15)

@@ -183,7 +183,7 @@ State and settings: `/data/nemesis/state/battery.watchdog/`
 | `warnings` | every warning raised, timestamped |
 | `status` | latest state, read by the app |
 | `sess_start`, `last` | first and most recent sample of the current drive |
-| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, `decode`, `scale_x10`, and optional `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
+| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, `decode`, and optional `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
 
 `pct10` and `hv10` are tenths of a percent (`725` = 72.5 %).
 
@@ -223,8 +223,7 @@ entry (the lookup already works), but one doesn't hurt as a fallback.
 
 Only after the numbers are confirmed should anyone run `research/probe-12v/`,
 which calls them directly. Its raw replies decode like this: a small number
-such as `00000053` is an integer (decode = Integer, scale = 1 %, or 0.5 % if
-it reads about double); something like `42b40000` is a float (decode = Float);
+such as `00000053` is an integer (decode = Integer, 1 raw = 1 %); something like `42b40000` is a float (decode = Float);
 `00000000` every time means the firmware doesn't fill it.
 
 ## NEMESIS "giving up"
