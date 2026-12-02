@@ -2,10 +2,10 @@
 
 # Battery Watchdog
 
-A [NEMESIS](#requirements) package for Hyundai and Kia cars with the
-**Gen5W** head unit. It keeps an eye on the **12V battery** and warns you on
-the car's screen before a weak battery or a charging problem leaves you
-unable to start the car.
+A [NEMESIS package](#nemesis-package) or [HMG-API mod](#hmg-api-mod) for
+Hyundai and Kia cars with the **Gen5W** head unit. It keeps an eye on the
+**12V battery** and warns you on the car's screen before a weak battery or a
+charging problem leaves you unable to start the car.
 
 On E-GMP cars like the Ioniq 5, a dead 12V battery means the car won't turn
 on, even with a full main battery. Battery Watchdog logs the 12V charge level
@@ -85,6 +85,11 @@ the table can grow. If it shows **Paused**, see [Safety](#safety).
 
 ## Install
 
+Battery Watchdog comes two ways, with the same features: a **NEMESIS package**
+and an **HMG-API mod**. Install one or the other, not both.
+
+### NEMESIS package
+
 **From the Package Store (NEMESIS 1.16 or newer):** open the NEMESIS Manager,
 go to **Package Store**, select **Battery Watchdog** and tap **Install**.
 
@@ -105,9 +110,10 @@ install the new USB bundle over the top and confirm the update. NEMESIS 1.15
 and older can't update a package in place, so [uninstall](#uninstall) first,
 then install the new version. Settings and history are kept either way.
 
-**With HMG-API (1.1.0 or newer):** Battery Watchdog also comes as an HMG-API
-mod, which reads the car by name through HMG-API instead of the firmware-specific
-numbers, and adds a **Battery** tile to the app menu and a **12V battery** page
+### HMG-API mod
+
+Needs HMG-API 1.1.0 or newer. The mod reads the car by name through HMG-API
+instead of the firmware-specific numbers, and adds a **Battery** tile to the app menu and a **12V battery** page
 for the split-screen panel. Its settings show on HMG-API's page for the mod too.
 
 1. Download `battery-watchdog-<version>.zip` from the
@@ -343,23 +349,29 @@ number it hasn't checked:
 It also checks that the telematics service is the expected one before any
 call, and after a firmware update it checks again before reading anything.
 
-Other things to know: it runs as root (NEMESIS services do) but only writes
-to its own folders; it doesn't keep the head unit awake, so it adds no drain
+Other things to know: as a NEMESIS package it runs as root (NEMESIS services
+do), and as an HMG-API mod as its own app user; either way it only writes to
+its own folders; it doesn't keep the head unit awake, so it adds no drain
 on the 12V battery; and the 12V figure is the car's estimate, so don't rely on
 it alone if the car shows its own battery warnings.
 
 ## Troubleshooting
 
 The app shows **Paused**: your firmware couldn't be verified; see [Safety](#safety).
+As an HMG-API mod, it says HMG-API's reason instead (for example, no 12V reading
+for this car yet).
 
 The app shows **Waiting…** and no reading:
 
 1. Open **Settings → Tools → Diagnostics**. The first line is the service status; it
    should end in `running`. Below it, the service log is listed newest first.
-2. **Settings → Tools → Test run (10 s)** runs the monitor once, directly. If it shows
+2. NEMESIS package: **Settings → Tools → Test run (10 s)** runs the monitor once, directly. If it shows
    a 12V reading and `exit code 0`, the monitor itself works and the problem
    is with how NEMESIS is starting it.
 3. **Settings → Tools → Restart monitor** stops and starts the background service.
+
+As an HMG-API mod, Diagnostics also lists what HMG-API reads from the car right
+now, and the mod's log is in the HMG-API app (tap the mod).
 
 If Diagnostics or NEMESIS's own log shows `giving up on battery.watchdog/...`,
 see [docs/TECHNICAL.md](docs/TECHNICAL.md#nemesis-giving-up).
@@ -369,7 +381,11 @@ and a photo of the top of Diagnostics.
 
 ## Uninstall
 
-In the NEMESIS manager, open **Packages**, select **Battery Watchdog**
+**HMG-API mod:** in the HMG-API app, tap **Battery Watchdog**, then **Remove**,
+then **Apply changes**. Its settings are kept by HMG-API in case you install it
+again.
+
+**NEMESIS package:** in the NEMESIS manager, open **Packages**, select **Battery Watchdog**
 (`battery.watchdog`) and tap **Uninstall**. From a shell,
 `nemesis uninstall battery.watchdog` does the same. Settings and history are
 stored in `/data/nemesis/state/battery.watchdog/` and stay after uninstalling,
