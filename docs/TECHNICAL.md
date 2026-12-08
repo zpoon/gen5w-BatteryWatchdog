@@ -15,6 +15,28 @@ All reads are getters on the telematics service `tm_hscan_service`
 | 74 (0x4a) | `remainBatteryPercentage` | float, % | main (HV) battery charge |
 | 214 (0xd6) | `getXEV_Bms_GDS_SOH` | int, raw byte | HV battery health index (100 = new) |
 
+When the 12V sensor gives no level (0 or no answer: a Creta EV answers 0 every time),
+the 12V level comes from body control instead, on `com.hkmc.micom.bcm`
+(`com.hkmc.bcm.IBCMService`), with `service call com.hkmc.micom.bcm <txn>`:
+
+| txn | getter | type | used for |
+|---|---|---|---|
+| 61 (0x3d) | `getBatSoc_M` | int, 1 % per unit; -1 none | body control's own 12V level (`RES_C_BAT_SOC_M`) |
+| 30 (0x1e) | `getSocStatus` | int, 1 % per unit; -1 none | the body bus `Batt_SoC` signal |
+
+These are the car telematics service's own sources for its 12V level
+(`Vehicle.Electronics.Battery.Level` in `HKMC_TAppService`: `getBatSoc_M`, then
+`getSocStatus`, then `getBatSoc`, with 0 and -1 as no value; the same on the Ioniq 5
+260903 and the Creta Electric India 260430). Battery Watchdog keeps the sensor first, so
+cars that have it read as before. Both numbers are only ever looked up by name in the
+firmware's own `IBCMService$Stub` (the same on every firmware checked) and called only
+when `service list` shows that interface. The status file says which source answered
+(`soc_src`: sensor, bcm, bcm_status) and keeps both body control values raw
+(`bcm_soc_m`, `bcm_soc_status`). A unit that has never had a 12V level from any source
+counts the readings and drives without one (`ever12v`, `no12v`, `no12v_drives`); after
+50 readings over 2 drives the app says the car doesn't report the 12V level, never on a
+unit that once had one.
+
 Outside temperature (context only, never used for decisions) is tried from,
 in order:
 

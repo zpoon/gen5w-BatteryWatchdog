@@ -4,6 +4,9 @@
 # READ-ONLY: only calls getters on the telematics hscan service.
 #   12V SOC:  service call tm_hscan_service 137   (0x89 getBatSoc, int %, probe-confirmed)
 #   HV SOH:   service call tm_hscan_service 214   (0xd6 getXEV_Bms_GDS_SOH, raw byte)
+#   12V SOC when the sensor has none: service call com.hkmc.micom.bcm <n>, body control's
+#             getBatSoc_M, then getSocStatus (numbers looked up by name, as the car's own
+#             telematics does for its 12V level; a Creta EV answers 0 from getBatSoc)
 #
 # Runs as a NEMESIS mode=restart service (started on install and at boot, kept
 # alive). Gen5W usually does NOT reboot between drives (QuickBoot / suspend),
@@ -31,6 +34,9 @@ HMGAPI=""
 if [ -n "$HMGAPI" ]; then STATE=${BWD_STATE:-${HMGAPI_DATA:-/data/hmgapi/data/$HMGAPI_MOD}}
 else STATE=${BWD_STATE:-/data/nemesis/state/$TAG}; fi
 SVC=tm_hscan_service
+BCM_SVC=com.hkmc.micom.bcm
+BCM_IFACE=com.hkmc.bcm.IBCMService
+TX_BCM_M=""; TX_BCM_ST=""; S_SRC=""; X_BCM_M=""; X_BCM_ST=""
 # Transaction numbers are NOT hard-wired: see verify() below.
 TX_SOC=""; TX_SOH=""; TX_HVSOC=""
 mkdir -p "$STATE" 2>/dev/null
@@ -162,9 +168,9 @@ display_state() {
 # contains no bracket characters at all: KitKat's mksh failed to parse two
 # earlier versions that matched on the bracket ("'{' unmatched" here).
 #   word 1 = "Result:"   word 2 = "Parcel" + status   word 3 = value
-call_word() {
+call_word() {   # txn [service] -> RAW
     RAW=""
-    _o=$(service call "$SVC" "$1" 2>/dev/null)
+    _o=$(service call "${2:-$SVC}" "$1" 2>/dev/null)
     set -- $_o
     [ "$1" = "Result:" ] || return 1
     case "$2" in *00000000) ;; *) return 1;; esac
@@ -338,6 +344,7 @@ sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
         hm_read
         S_RAW=$HM_SOC; S_PCT10=$(tenths "$HM_SOC")
         { [ "$S_PCT10" -gt 0 ] && [ "$S_PCT10" -le 1000 ]; } || S_PCT10=-1
+        [ "$S_PCT10" -gt 0 ] && S_SRC=hmgapi
         _h=$(tenths "$HM_HV"); if [ "$_h" -gt 0 ] && [ "$_h" -le 1000 ]; then HV10=$_h; fi
         case "$HM_SOH" in ''|*[!0-9]*) ;; *) SOH_RAW=$HM_SOH;; esac
         _t=$(whole "$HM_TEMP")
@@ -349,15 +356,30 @@ sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
         X_SNS_ERROR=$(rawnum "$HM_SNS_ERROR"); X_AUX=$(rawnum "$HM_SAVER"); X_CHG=$(rawnum "$HM_CHG")
         return
     fi
-    _try=0
+    _try=0; S_SRC=""
     while [ "$_try" -lt 5 ]; do
         [ -n "$TX_SOC" ] || break
         if call_word "$TX_SOC"; then
             S_RAW=$RAW; S_PCT10=$(decode "$RAW"); [ "$S_PCT10" -eq 0 ] && S_PCT10=-1
-            [ "$S_PCT10" -gt 0 ] && break
+            [ "$S_PCT10" -gt 0 ] && { S_SRC=sensor; break; }
         fi
+        # a car whose sensor never answers (0 every time) has body control's value: don't wait
+        [ -n "$TX_BCM_M$TX_BCM_ST" ] && [ "$S_RAW" = 00000000 ] && break
         _try=$((_try + 1)); sleep 2
     done
+    # body control's 12V level, then the body bus's: logged raw every time, used when the
+    # sensor gave none (1-100 %; 0 and -1 are no value, as for the car's own telematics)
+    X_BCM_M=$(xread "$TX_BCM_M" "$BCM_SVC"); X_BCM_ST=$(xread "$TX_BCM_ST" "$BCM_SVC")
+    # Only when the sensor itself gave nothing (no answer, 0, or -1): a value it did give
+    # that didn't decode is a problem to show, not to cover up with another source.
+    case "$S_RAW" in ''|00000000|ffffffff|FFFFFFFF) _fb=1;; *) _fb="";; esac
+    if [ "$S_PCT10" -le 0 ] && [ -n "$_fb" ]; then
+        for _s in "bcm $X_BCM_M" "bcm_status $X_BCM_ST"; do
+            set -- $_s
+            case "$2" in ''|*[!0-9]*) continue;; esac
+            if [ "$2" -ge 1 ] && [ "$2" -le 100 ]; then S_PCT10=$(( $2 * 10 )); S_RAW=$2; S_SRC=$1; break; fi
+        done
+    fi
     if [ -n "$TX_SOH" ] && call_word "$TX_SOH"; then SOH_RAW=$(hex2dec "$RAW"); fi
     if [ -n "$TX_HVSOC" ] && call_word "$TX_HVSOC"; then
         _h=$(float10 "$RAW")
@@ -370,9 +392,9 @@ sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
     read_temp
 }
 
-xread() {   # txn -> the reply's first word as a number, or nothing (no txn / call failed)
+xread() {   # txn [service] -> the reply's first word as a number, or nothing (no txn / call failed)
     [ -n "$1" ] || return 0
-    call_word "$1" && hex2dec "$RAW"
+    call_word "$1" "$2" && hex2dec "$RAW"
 }
 
 append() {   # event raw pct10
@@ -389,6 +411,9 @@ write_status() {   # state
         echo "updated=$(now)"
         echo "pct10=$S_PCT10"
         echo "raw=$S_RAW"
+        echo "soc_src=$S_SRC"
+        echo "bcm_soc_m=$X_BCM_M"
+        echo "bcm_soc_status=$X_BCM_ST"
         echo "soh_raw=$SOH_RAW"
         echo "display=$DISP"
         echo "session_start=$SESS_T $SESS_P"
@@ -404,6 +429,9 @@ write_status() {   # state
         echo "verify=$VERIFY_WHY"
         echo "warn=$WARN_TEXT"
         echo "dips=$DIPS_N"
+        echo "ever12v=$EVER12"
+        echo "no12v=$NO12"
+        echo "no12v_drives=$NO12D"
         [ -n "$HMGAPI" ] && echo "hm_error=$HM_ERR"
     } > "$STATE/status" 2>/dev/null
 }
@@ -502,10 +530,26 @@ dips_count() {
     fi
 }
 
+# ---- a car that doesn't report the 12V level -----------------------------------
+# Some cars never give a 12V level from any source (seen: a Creta EV's sensor answers 0
+# every time). EVER12 is set once any real reading came on this unit; until then the
+# readings without one, and the drives, are counted, so the app can say "not reported"
+# instead of "no reading" forever (no12v / no12v_drives / ever12v in status).
+EVER12=""; NO12=""; NO12D=""
+tally12() {   # [drive]
+    [ -n "$EVER12" ] || { EVER12=$(cfg ever12v 0); NO12=$(cfg no12v 0); NO12D=$(cfg no12v_drives 0); }
+    if [ "$S_PCT10" -gt 0 ]; then
+        [ "$EVER12" = 1 ] || { EVER12=1; put "$STATE/ever12v" 1; }
+    elif [ "$EVER12" != 1 ]; then
+        NO12=$((NO12 + 1)); put "$STATE/no12v" "$NO12"
+        [ "$1" = drive ] && { NO12D=$((NO12D + 1)); put "$STATE/no12v_drives" "$NO12D"; }
+    fi
+}
+
 # ---- a new drive: compare with the previous one and warn -----------------------
 session_start() {   # reason
     [ "$SETTLE" -gt 0 ] 2>/dev/null && sleep "$SETTLE"
-    sample
+    sample; tally12 drive
     append start "$S_RAW" "$S_PCT10"
     SESS_T=$(now); SESS_P=$S_PCT10; LAST_SAMPLE=$SESS_T
     WARN_TEXT=""; PREV_LINE=""
@@ -596,7 +640,7 @@ isnum() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -gt 0 ] && [ "$1" -l
 
 verify() {
     VERIFIED=0; TX_SOC=""; TX_SOH=""; TX_HVSOC=""
-    TX_SNS_STATE=""; TX_SNS_INVALID=""; TX_SNS_ERROR=""; TX_AUX=""; TX_CHG=""
+    TX_SNS_STATE=""; TX_SNS_INVALID=""; TX_SNS_ERROR=""; TX_AUX=""; TX_CHG=""; TX_BCM_M=""; TX_BCM_ST=""
     if [ -n "$HMGAPI" ]; then
         # HMG-API's map for this car resolves the readings; no numbers here
         hm_read
@@ -615,11 +659,12 @@ verify() {
         VERIFY_WHY=interface_mismatch; return
     fi
     if [ -r "$STATE/txn" ]; then
-        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""
+        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""; _bm=""; _bs=""
         while IFS='=' read -r _k _v; do
             case "$_k" in fw) _fw=$_v;; soc) _soc=$_v;; hv) _hv=$_v;; soh) _soh=$_v;;
                 sns_state) _ss=$_v;; sns_invalid) _si=$_v;; sns_error) _se=$_v;;
-                aux_opt) _ax=$_v;; chg_status) _cs=$_v;; source) _src=$_v;; esac
+                aux_opt) _ax=$_v;; chg_status) _cs=$_v;; source) _src=$_v;;
+                bcm_soc_m) _bm=$_v;; bcm_soc_status) _bs=$_v;; esac
         done < "$STATE/txn"
         if [ -n "$FW" ] && [ "$_fw" = "$FW" ] && isnum "$_soc"; then
             TX_SOC=$_soc
@@ -629,6 +674,10 @@ verify() {
             if [ "$_src" != manual-override ]; then
                 isnum "$_ss" && TX_SNS_STATE=$_ss; isnum "$_si" && TX_SNS_INVALID=$_si
                 isnum "$_se" && TX_SNS_ERROR=$_se; isnum "$_ax" && TX_AUX=$_ax; isnum "$_cs" && TX_CHG=$_cs
+                # body control's getters: only with the service reporting the expected interface
+                if { isnum "$_bm" || isnum "$_bs"; } && service list 2>/dev/null | grep "$BCM_SVC" | grep -q "$BCM_IFACE"; then
+                    isnum "$_bm" && TX_BCM_M=$_bm; isnum "$_bs" && TX_BCM_ST=$_bs
+                fi
             fi
             VERIFIED=1; VERIFY_WHY=resolved_by_name; return
         fi
@@ -669,7 +718,7 @@ done
 [ "$i" -ge "$WAIT_MAX" ] && log "Android or $SVC not up after ${WAIT_MAX}s; continuing anyway"
 
 verify
-log "firmware=$FW verify=$VERIFY_WHY soc=$TX_SOC hv=$TX_HVSOC soh=$TX_SOH sensor=$TX_SNS_STATE/$TX_SNS_INVALID/$TX_SNS_ERROR aux=$TX_AUX chg=$TX_CHG waited=${i}s uptime=$(cat /proc/uptime 2>/dev/null)"
+log "firmware=$FW verify=$VERIFY_WHY soc=$TX_SOC hv=$TX_HVSOC soh=$TX_SOH sensor=$TX_SNS_STATE/$TX_SNS_INVALID/$TX_SNS_ERROR aux=$TX_AUX chg=$TX_CHG bcm=$TX_BCM_M/$TX_BCM_ST waited=${i}s uptime=$(cat /proc/uptime 2>/dev/null)"
 
 DISP=$(display_state)
 PREV_DISP=$DISP
@@ -741,7 +790,7 @@ while :; do
         session_start "$NEED_SESSION"
         NEED_SESSION=""
     elif [ "$DISP" != off ] && [ $((T - LAST_SAMPLE)) -ge "$(cur_interval "$T")" ]; then
-        sample
+        sample; tally12
         append sample "$S_RAW" "$S_PCT10"
         LAST_SAMPLE=$T
         if [ "$S_PCT10" -gt 0 ]; then put "$STATE/last" "$(now) $S_PCT10"; write_status ok; panel_refresh; fi

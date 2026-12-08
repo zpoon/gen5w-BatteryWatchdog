@@ -21,8 +21,18 @@ setup() {
 #!/bin/sh
 case "\$1" in
 check) if [ -e $T/svc_down ]; then echo "Service \$2: not found"; else echo "Service \$2: found"; fi; exit 0;;
-list)  [ -e $T/svc_down ] && exit 0; echo "17	tm_hscan_service: [\$(cat $T/iface)]"; exit 0;;
+list)  [ -e $T/svc_down ] && exit 0; echo "17	tm_hscan_service: [\$(cat $T/iface)]"
+       [ -e $T/bcm_iface ] && echo "30	com.hkmc.micom.bcm: [\$(cat $T/bcm_iface)]"; exit 0;;
 esac
+if [ "\$2" = com.hkmc.micom.bcm ]; then
+    echo "bcm:\$3" >> $T/calls
+    case "\$3" in
+    50) echo "Result: Parcel(00000000 \$(cat $T/bcm_m 2>/dev/null || echo ffffffff)   '........')";;
+    51) echo "Result: Parcel(00000000 \$(cat $T/bcm_st 2>/dev/null || echo ffffffff)   '........')";;
+    *)  echo "Result: Parcel(00000000 00000000   '........')";;
+    esac
+    exit 0
+fi
 echo "\$3" >> $T/calls
 case "\$3" in
 \$(cat $T/txn_soc)) echo "Result: Parcel(00000000 \$(cat $T/socval)   '....S...')";;
@@ -250,6 +260,66 @@ t_Z4() {
     run "$T" 3
     grep -q '^pct10=950$' "$T/state/status" || fail "Z4: Float setting must be ignored (95.0%)"
     rm -rf "$T"; echo "  Z4 old Decode=Float ignored: ok"
+}
+
+# B1-B5: body control's 12V level when the sensor has none (a Creta EV answers 0 from
+# getBatSoc every time; the car's own telematics then reads getBatSoc_M, then getSocStatus)
+bcm_txn() {   # T: the sensor's and body control's numbers, resolved by name on this firmware
+    printf 'fw=%s\nsoc=137\nhv=74\nsoh=214\nsource=/system/framework/x.odex\next=1\nbcm_soc_m=50\nbcm_soc_status=51\nbcm=1\n' "$KNOWN_FW" > "$T/state/txn"
+    echo com.hkmc.bcm.IBCMService > "$T/bcm_iface"
+}
+t_B1() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000000 > "$T/socval"; echo 0000004c > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^state=ok' "$T/state/status" || fail "B1: should read body control's value"
+    grep -q '^pct10=760$' "$T/state/status" || fail "B1: 12V should be 76.0% from body control"
+    grep -q '^soc_src=bcm$' "$T/state/status" || fail "B1: source should be bcm"
+    [ "$(grep -c '^137$' "$T/calls")" -le 3 ] || fail "B1: retried the empty sensor"
+    rm -rf "$T"; echo "  B1 sensor 0, body control's value used: ok"
+}
+t_B2() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000000 > "$T/socval"; echo ffffffff > "$T/bcm_m"; echo 00000048 > "$T/bcm_st"
+    run "$T" 3
+    grep -q '^pct10=720$' "$T/state/status" || fail "B2: 12V should be 72.0% from the body bus"
+    grep -q '^soc_src=bcm_status$' "$T/state/status" || fail "B2: source should be bcm_status"
+    rm -rf "$T"; echo "  B2 body control none, body bus used: ok"
+}
+t_B3() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000050 > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^pct10=830$' "$T/state/status" || fail "B3: the sensor's 83% comes first"
+    grep -q '^soc_src=sensor$' "$T/state/status" || fail "B3: source should be sensor"
+    grep -q '^bcm_soc_m=80$' "$T/state/status" || fail "B3: body control's value logged raw"
+    rm -rf "$T"; echo "  B3 sensor first, body control logged: ok"
+}
+t_B4() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; rm "$T/bcm_iface"; echo 00000000 > "$T/socval"; echo 0000004c > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^bcm:' "$T/calls" && fail "B4: called body control without its interface in service list"
+    grep -q '^state=no_reading' "$T/state/status" || fail "B4: no reading"
+    rm -rf "$T"; echo "  B4 body control unverified: not called"
+}
+t_B5() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000000 > "$T/socval"; echo 00000000 > "$T/bcm_m"; echo ffffffff > "$T/bcm_st"
+    run "$T" 3
+    grep -q '^state=no_reading' "$T/state/status" || fail "B5: every source empty: no reading"
+    grep -q '^ever12v=0$' "$T/state/status" || fail "B5: never had a 12V reading"
+    [ "$(cat "$T/state/no12v")" -ge 1 ] || fail "B5: readings without a 12V level counted"
+    [ "$(cat "$T/state/no12v_drives")" -ge 1 ] || fail "B5: drives without one counted"
+    echo 00000053 > "$T/socval"; run "$T" 3
+    grep -q '^ever12v=1$' "$T/state/status" || fail "B5: a real reading sets ever12v"
+    rm -rf "$T"; echo "  B5 a car with no 12V level is counted: ok"
+}
+
+# B6: a sensor value that doesn't decode (here 0x1234) is shown as no reading, not
+# covered up by body control's value
+t_B6() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00001234 > "$T/socval"; echo 0000004c > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^state=no_reading' "$T/state/status" || fail "B6: should be no reading"
+    grep -q '^soc_src=$' "$T/state/status" || fail "B6: no source"
+    grep -q '^bcm_soc_m=76$' "$T/state/status" || fail "B6: body control still logged raw"
+    rm -rf "$T"; echo "  B6 sensor value that doesn't decode: not covered up: ok"
 }
 
 # O: a short stop (screen off < min_off_s) stays the same drive
@@ -495,12 +565,12 @@ t_HA6() {
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done
