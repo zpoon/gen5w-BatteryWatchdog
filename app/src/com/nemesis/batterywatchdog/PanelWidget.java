@@ -118,7 +118,7 @@ public class PanelWidget extends AppWidgetProvider {
         int tc = MainActivity.parse(MainActivity.kv(status, "temp_c"), Integer.MIN_VALUE);
         tile(r, R.id.panel_tile2, R.id.panel_t2_cap, R.id.panel_t2_val, R.id.panel_t2_sub,
              hv >= 0 ? MainActivity.fmt10(hv) + "%" : "--",
-             tc != Integer.MIN_VALUE ? "Outside " + Math.round(tc * 9 / 5f + 32) + "\u00B0F" : "",
+             tc != Integer.MIN_VALUE ? "Outside " + MainActivity.temp(tc, MainActivity.kv(status, "temp_unit")) : "",
              pal.text, false, pal, day);
     }
 
