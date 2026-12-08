@@ -632,7 +632,7 @@ public class MainActivity extends Activity {
         if (hv > 0) cx.append("Main battery ").append(fmt10(hv)).append("%");
         if (tc != Integer.MIN_VALUE) {
             if (cx.length() > 0) cx.append("\n");
-            cx.append("Outside ").append(Math.round(tc * 9 / 5f + 32)).append("°F");
+            cx.append("Outside ").append(temp(tc, kv(status, "temp_unit")));
         }
         String car = carState(status);
         if (car.length() > 0) { if (cx.length() > 0) cx.append("\n"); cx.append(car); }
@@ -1315,6 +1315,7 @@ public class MainActivity extends Activity {
         // outside temperature: which source the monitor used, and what each source shows now
         String st = runRoot("cat " + STATE + "/status 2>/dev/null");
         d.append("temperature: ").append(kv(st, "temp_c").length() > 0 ? kv(st, "temp_c") + " C via " + kv(st, "temp_src") : "none found").append("\n");
+        d.append("temperature unit: ").append(kv(st, "temp_unit").length() > 0 ? kv(st, "temp_unit") + " via " + kv(st, "temp_unit_src") : "not known").append("\n");
         d.append("climate dump, OutTemp lines:\n").append(firstLines(runRoot("dumpsys com.hkmc.micom.datc 2>&1 | grep -i outtemp"), 8)).append("\n");
         d.append("logcat temperature lines, newest:\n")
             .append(lastLines(runRoot("logcat -d 2>/dev/null | grep -E 'outTemperature|setOutsideTempUIAdvanced'"), 3)).append("\n");
@@ -1342,6 +1343,7 @@ public class MainActivity extends Activity {
         d.append("state dir (").append(STATE).append("):\n").append(runRoot("ls -l " + STATE + " 2>&1").trim()).append("\n\n");
         String st = runRoot("cat " + STATE + "/status 2>/dev/null");
         d.append("temperature: ").append(kv(st, "temp_c").length() > 0 ? kv(st, "temp_c") + " C via " + kv(st, "temp_src") : "none").append("\n");
+        d.append("temperature unit: ").append(kv(st, "temp_unit").length() > 0 ? kv(st, "temp_unit") + " via " + kv(st, "temp_unit_src") : "not known").append("\n");
         return d.toString();
     }
 
@@ -2209,6 +2211,15 @@ public class MainActivity extends Activity {
         for (String l : text.split("\n")) if (l.startsWith(key + "=")) return l.substring(key.length() + 1).trim();
         return "";
     }
+    /**
+     * Whole degrees C, shown in the unit the car shows (the service's temp_unit: the car's
+     * own setting, else what its climate control sends, else the region). Fahrenheit when
+     * the service doesn't say (a service from before 0.8.1).
+     */
+    static String temp(int tc, String unit) {
+        return "C".equals(unit) ? tc + "\u00B0C" : Math.round(tc * 9 / 5f + 32) + "\u00B0F";
+    }
+
     static int parse(String s, int d) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return d; } }
     static long parseL(String s, long d) { try { return Long.parseLong(s.trim()); } catch (Exception e) { return d; } }
     static String fmt10(int v) { return (v / 10) + "." + (v % 10); }
