@@ -27,7 +27,7 @@ echo "\$3" >> $T/calls
 case "\$3" in
 \$(cat $T/txn_soc)) echo "Result: Parcel(00000000 \$(cat $T/socval)   '....S...')";;
 214) echo "Result: Parcel(00000000 00000064   'd...')";;
-74)  echo "Result: Parcel(00000000 428d0000   '.......B')";;
+74)  echo "Result: Parcel(00000000 \$(cat $T/hvval)   '.......B')";;
 140) echo "Result: Parcel(00000000 00000002   '........')";;
 141) echo "Result: Parcel(00000000 00000000   '........')";;
 142) echo "Result: Parcel(00000000 00000001   '........')";;
@@ -44,6 +44,7 @@ EOT
     printf '10-29 18:42:18.630 I/ECO( 548): {"speed":0,"outTemperature":12,"x":1}\n' > "$T/logcat"
     chmod +x "$T/bin/"*
     echo 00000053 > "$T/socval"; echo 137 > "$T/txn_soc"
+    echo 428d0000 > "$T/hvval"
     echo "mWakefulness=Awake" > "$T/disp"
     echo "$KNOWN_FW" > "$T/fw"; echo "$IFACE" > "$T/iface"
     : > "$T/calls"
@@ -206,6 +207,51 @@ t_S() {
     rm -rf "$T"; echo "  S scale setting ignored: ok"
 }
 
+# Z1: the car answers 0 for the 12V and the main battery (a 2024 Niro, not an EV, and
+# right after a long sleep): no reading, not "12V battery low: 0.0%", no collapse
+t_Z1() {
+    T=$(mktemp -d); setup "$T"; echo 00000000 > "$T/socval"; echo 00000000 > "$T/hvval"
+    echo "1700000000 830" > "$T/state/last"
+    run "$T" 3
+    grep -q '^state=no_reading' "$T/state/status" || fail "Z1: a 0 should be no reading"
+    grep -q '^hv10=$' "$T/state/status" || fail "Z1: a main battery of 0 should be no reading"
+    grep -q 'no valid 12V reading, raw=00000000' "$T/out" || fail "Z1: should log the 0 as no reading"
+    grep -qi 'low\|collapsed\|dropped' "$T/toasts" 2>/dev/null && fail "Z1: warned about a 0: $(cat "$T/toasts")"
+    [ -s "$T/state/dips" ] && fail "Z1: counted a 0 as a collapse"
+    rm -rf "$T"; echo "  Z1 a 12V and main battery of 0 are no reading: ok"
+}
+
+# Z2: a real 12V, but no main battery (0): the 12V works, the main battery stays unknown
+t_Z2() {
+    T=$(mktemp -d); setup "$T"; echo 00000000 > "$T/hvval"
+    run "$T" 3
+    grep -q '^state=ok' "$T/state/status" || fail "Z2: status not ok"
+    grep -q '^pct10=830' "$T/state/status" || fail "Z2: 12V should be 83.0%"
+    grep -q '^hv10=$' "$T/state/status" || fail "Z2: main battery should be unknown"
+    rm -rf "$T"; echo "  Z2 no main battery: ok"
+}
+
+# Z3: a 0 left by an older version as the last reading and drive start: not used as
+# the previous reading (no "dropped" or collapse, no drive logged with 0)
+t_Z3() {
+    T=$(mktemp -d); setup "$T"
+    echo "1700000000 0" > "$T/state/last"; echo "1699990000 0" > "$T/state/sess_start"
+    run "$T" 3
+    grep -q '^state=ok' "$T/state/status" || fail "Z3: status not ok"
+    grep -qi 'dropped\|collapsed\|did not recover' "$T/toasts" 2>/dev/null && fail "Z3: warned from an old 0: $(cat "$T/toasts")"
+    grep -q ' 0 0$' "$T/state/sessions" 2>/dev/null && fail "Z3: logged a drive of 0s"
+    [ -s "$T/state/dips" ] && fail "Z3: counted a collapse from an old 0"
+    rm -rf "$T"; echo "  Z3 an old 0 isn't the previous reading: ok"
+}
+
+# Z4: an old Decode setting of Float (issue #28) is ignored: 0x5f is 95%, not 0
+t_Z4() {
+    T=$(mktemp -d); setup "$T"; echo 0000005f > "$T/socval"; echo 2 > "$T/state/decode"
+    run "$T" 3
+    grep -q '^pct10=950$' "$T/state/status" || fail "Z4: Float setting must be ignored (95.0%)"
+    rm -rf "$T"; echo "  Z4 old Decode=Float ignored: ok"
+}
+
 # O: a short stop (screen off < min_off_s) stays the same drive
 t_O() {
     T=$(mktemp -d); setup "$T"
@@ -309,6 +355,17 @@ t_HA9() {
     chmod 644 "$T/state/sessions.unreadable"
     grep -q '^1700000000 1 800 820$' "$T/state/sessions.unreadable" || fail "HA9: moved file keeps its content"
     rm -rf "$T"; echo "  HA9 another user's files: taken over or moved aside: ok"
+}
+
+# HA10: HMG-API gives 0 for the 12V and the main battery: no reading, no warning
+t_HA10() {
+    T=$(mktemp -d); hm_setup "$T"; echo 0 > "$T/hm/battery12v.soc"; echo 0 > "$T/hm/hv.soc"
+    hm_run "$T" 3
+    grep -q '^state=ok' "$T/state/status" && fail "HA10: a 0 shouldn't be a reading"
+    grep -q '^hv10=$' "$T/state/status" || fail "HA10: a main battery of 0 should be unknown"
+    grep -qi 'low\|collapsed' "$T/toasts" 2>/dev/null && fail "HA10: warned about a 0"
+    grep -q ',start,0,0,' "$T/state/log.csv" 2>/dev/null && fail "HA10: logged 0% as a reading"
+    rm -rf "$T"; echo "  HA10 HMG-API 0s are no reading: ok"
 }
 
 # HA2: no 12V reading from HMG-API: "waiting" for the first minutes after a start
@@ -438,12 +495,12 @@ t_HA6() {
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done

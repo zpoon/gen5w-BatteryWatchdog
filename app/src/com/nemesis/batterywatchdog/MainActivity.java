@@ -73,7 +73,6 @@ public class MainActivity extends Activity {
 
     /** `hmgapid <args>` as this app (HMG-API mode only) */
     String hmgapid(String args) { return runRoot(HMGAPID + " " + args + " 2>&1"); }
-    static final String[] DECODE = { "Auto", "Integer", "Float" };
     static final int[] INTERVALS = { 60, 300, 900 };
 
     // ---- colours ------------------------------------------------------------
@@ -105,7 +104,7 @@ public class MainActivity extends Activity {
     }
 
     boolean enabled = true, toastStart = false;
-    int warnPct = 60, dropPct = 15, decode = 1, interval = 300;
+    int warnPct = 60, dropPct = 15, interval = 300;
 
     // home
     View home;
@@ -118,7 +117,7 @@ public class MainActivity extends Activity {
     // settings
     View settings;
     TextView savedLabel, rawLabel, toolOut;
-    Seg enSeg, popSeg, intSeg, decSeg;
+    Seg enSeg, popSeg, intSeg;
     Stepper warnStep, dropStep;
     TextView overrideBtn;
 
@@ -276,14 +275,8 @@ public class MainActivity extends Activity {
         s.addView(caption("Read every (screen on)"));
         intSeg = new Seg(new String[] { "1 min", "5 min", "15 min" }, new Setter() { public void set(int i) { interval = INTERVALS[i]; changed(); } });
         s.addView(intSeg.row);
-        // decoding only matters for the raw value the NEMESIS package reads;
-        // HMG-API gives the 12V as a percentage
-        LinearLayout raw = column();
-        raw.addView(caption("Decode the value as"));
-        decSeg = new Seg(DECODE, new Setter() { public void set(int i) { decode = i; changed(); } });
-        raw.addView(decSeg.row);
-        if (hm()) raw.setVisibility(View.GONE);
-        s.addView(raw);
+        // no Decode setting: the monitor tells a whole number from a float itself, and
+        // Float on a car that sends whole numbers read every 12V level as 0 (issue #28)
         s.addView(tool("Read sensor now", new View.OnClickListener() { public void onClick(View v) { readNow(); } }));
         rawLabel = hint("");
         s.addView(rawLabel);
@@ -635,7 +628,7 @@ public class MainActivity extends Activity {
         int hv = parse(kv(status, "hv10"), -1);
         int tc = parse(kv(status, "temp_c"), Integer.MIN_VALUE);
         StringBuilder cx = new StringBuilder();
-        if (hv >= 0) cx.append("Main battery ").append(fmt10(hv)).append("%");
+        if (hv > 0) cx.append("Main battery ").append(fmt10(hv)).append("%");
         if (tc != Integer.MIN_VALUE) {
             if (cx.length() > 0) cx.append("\n");
             cx.append("Outside ").append(Math.round(tc * 9 / 5f + 32)).append("°F");
@@ -645,7 +638,7 @@ public class MainActivity extends Activity {
         // banner: the latest warning, else a decode problem, else nothing
         boolean noRead = "no_reading".equals(state);
         if (warn.length() > 0) setBanner("⚠  " + warn);
-        else if (noRead) setBanner("The 12V value couldn't be decoded. Check Settings → Sensor.");
+        else if (noRead) setBanner("The car gave no 12V level on the last reading. If this lasts, see Settings → Tools → Diagnostics.");
         else setBanner(null);
 
         // tile: parked time before this drive, and how the 12V changed meanwhile
@@ -736,7 +729,7 @@ public class MainActivity extends Activity {
             String[] f = line.trim().split("\\s+");
             if (f.length < 4) continue;
             long st = parseL(f[0], 0); int min = parse(f[1], -1), sp = parse(f[2], -1), ep = parse(f[3], -1);
-            if (st <= 0 || min < 0 || sp < 0 || ep < 0) continue;
+            if (st <= 0 || min < 0 || sp <= 0 || ep <= 0) continue;   // 0: an old no-reading
             add(out, new long[] { st, st + min * 60L, sp, ep }, minOff);
         }
         String[] ss = kv(status, "session_start").split(" ");
@@ -1219,7 +1212,7 @@ public class MainActivity extends Activity {
     static final String[] USB_ROOTS = { "/storage/usb0", "/storage/usb1", "/storage/usb2",
             "/mnt/media_rw/usb0", "/mnt/media_rw/usb1" };
     static final String[] STATE_FILES = { "log.csv", "log.old.csv", "sessions", "warnings", "dips", "status", "txn",
-            "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start", "decode" };
+            "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start" };
 
     void exportToUsb() {
         new AlertDialog.Builder(this).setTitle("Export to USB")
@@ -1336,10 +1329,10 @@ public class MainActivity extends Activity {
             long ts = parseL(f[0], 0);
             if (ts <= 0) continue;
             int p = parse(f[3], -1);
-            String hv = f.length > 5 && parse(f[5], -1) >= 0 ? fmt10(parse(f[5], -1)) : "";
+            String hv = f.length > 5 && parse(f[5], -1) > 0 ? fmt10(parse(f[5], -1)) : "";   // 0: no reading
             String tf = f.length > 6 && f[6].trim().length() > 0 ? String.valueOf(Math.round(parse(f[6], 0) * 9 / 5f + 32)) : "";
             rd.append(t.format(new Date(ts * 1000))).append(',').append(f[1]).append(',')
-              .append(p >= 0 ? fmt10(p) : "").append(',').append(hv).append(',').append(tf).append(',')
+              .append(p > 0 ? fmt10(p) : "").append(',').append(hv).append(',').append(tf).append(',')
               .append(f.length > 4 ? f[4] : "").append(',').append(f[2]);
             for (int k = 7; k <= 11; k++) rd.append(',').append(f.length > k ? f[k] : "");
             rd.append('\n');
@@ -1354,7 +1347,7 @@ public class MainActivity extends Activity {
             String[] f = line.trim().split("\\s+");
             if (f.length < 4) continue;
             long st = parseL(f[0], 0); int min = parse(f[1], -1), sp = parse(f[2], -1), ep = parse(f[3], -1);
-            if (st <= 0 || min < 0 || sp < 0 || ep < 0) continue;
+            if (st <= 0 || min < 0 || sp <= 0 || ep <= 0) continue;   // 0: an old no-reading
             String parked = prevEnd > 0 && st > prevEnd ? String.valueOf((st - prevEnd) / 60) : "";
             String pchg = prevEnd > 0 && st > prevEnd ? fmtSigned10(sp - prevEndPct) : "";
             dv.append(t.format(new Date(st * 1000))).append(',').append(min).append(',').append(fmt10(sp)).append(',')
@@ -1712,7 +1705,6 @@ public class MainActivity extends Activity {
         toastStart = readInt("toast_start", 0) == 1;
         warnPct    = clamp(readInt("warn_pct", 60), 30, 90);
         dropPct    = clamp(readInt("drop_pct", 15), 5, 40);
-        decode     = clamp(readInt("decode", 1), 0, 2);
         interval   = readInt("interval_s", 300);
         if (hm()) loadHmSettings();
     }
@@ -1760,7 +1752,6 @@ public class MainActivity extends Activity {
             + "; echo " + (toastStart ? 1 : 0) + " > " + STATE + "/toast_start"
             + "; echo " + warnPct + " > " + STATE + "/warn_pct"
             + "; echo " + dropPct + " > " + STATE + "/drop_pct"
-            + "; echo " + decode + " > " + STATE + "/decode"
             + "; echo " + interval + " > " + STATE + "/interval_s";
         String r = runRoot(cmd);
         if (r.startsWith("ERR")) return r;
@@ -1772,7 +1763,6 @@ public class MainActivity extends Activity {
         popSeg.select(toastStart ? 1 : 0);
         int i = 0; while (i < INTERVALS.length && INTERVALS[i] != interval) i++;
         intSeg.select(i);                   // none lit if the file holds another value
-        decSeg.select(decode);
         warnStep.show(warnPct);
         dropStep.show(dropPct);
     }
