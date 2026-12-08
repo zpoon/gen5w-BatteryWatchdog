@@ -73,7 +73,6 @@ public class MainActivity extends Activity {
 
     /** `hmgapid <args>` as this app (HMG-API mode only) */
     String hmgapid(String args) { return runRoot(HMGAPID + " " + args + " 2>&1"); }
-    static final String[] DECODE = { "Auto", "Integer", "Float" };
     static final int[] INTERVALS = { 60, 300, 900 };
 
     // ---- colours ------------------------------------------------------------
@@ -105,7 +104,7 @@ public class MainActivity extends Activity {
     }
 
     boolean enabled = true, toastStart = false;
-    int warnPct = 60, dropPct = 15, decode = 1, interval = 300;
+    int warnPct = 60, dropPct = 15, interval = 300;
 
     // home
     View home;
@@ -118,7 +117,7 @@ public class MainActivity extends Activity {
     // settings
     View settings;
     TextView savedLabel, rawLabel, toolOut;
-    Seg enSeg, popSeg, intSeg, decSeg;
+    Seg enSeg, popSeg, intSeg;
     Stepper warnStep, dropStep;
     TextView overrideBtn;
 
@@ -276,14 +275,8 @@ public class MainActivity extends Activity {
         s.addView(caption("Read every (screen on)"));
         intSeg = new Seg(new String[] { "1 min", "5 min", "15 min" }, new Setter() { public void set(int i) { interval = INTERVALS[i]; changed(); } });
         s.addView(intSeg.row);
-        // decoding only matters for the raw value the NEMESIS package reads;
-        // HMG-API gives the 12V as a percentage
-        LinearLayout raw = column();
-        raw.addView(caption("Decode the value as"));
-        decSeg = new Seg(DECODE, new Setter() { public void set(int i) { decode = i; changed(); } });
-        raw.addView(decSeg.row);
-        if (hm()) raw.setVisibility(View.GONE);
-        s.addView(raw);
+        // no Decode setting: the monitor tells a whole number from a float itself, and
+        // Float on a car that sends whole numbers read every 12V level as 0 (issue #28)
         s.addView(tool("Read sensor now", new View.OnClickListener() { public void onClick(View v) { readNow(); } }));
         rawLabel = hint("");
         s.addView(rawLabel);
@@ -645,7 +638,7 @@ public class MainActivity extends Activity {
         // banner: the latest warning, else a decode problem, else nothing
         boolean noRead = "no_reading".equals(state);
         if (warn.length() > 0) setBanner("⚠  " + warn);
-        else if (noRead) setBanner("The 12V value couldn't be decoded. Check Settings → Sensor.");
+        else if (noRead) setBanner("The car gave no 12V level on the last reading. If this lasts, see Settings → Tools → Diagnostics.");
         else setBanner(null);
 
         // tile: parked time before this drive, and how the 12V changed meanwhile
@@ -1219,7 +1212,7 @@ public class MainActivity extends Activity {
     static final String[] USB_ROOTS = { "/storage/usb0", "/storage/usb1", "/storage/usb2",
             "/mnt/media_rw/usb0", "/mnt/media_rw/usb1" };
     static final String[] STATE_FILES = { "log.csv", "log.old.csv", "sessions", "warnings", "dips", "status", "txn",
-            "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start", "decode" };
+            "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start" };
 
     void exportToUsb() {
         new AlertDialog.Builder(this).setTitle("Export to USB")
@@ -1712,7 +1705,6 @@ public class MainActivity extends Activity {
         toastStart = readInt("toast_start", 0) == 1;
         warnPct    = clamp(readInt("warn_pct", 60), 30, 90);
         dropPct    = clamp(readInt("drop_pct", 15), 5, 40);
-        decode     = clamp(readInt("decode", 1), 0, 2);
         interval   = readInt("interval_s", 300);
         if (hm()) loadHmSettings();
     }
@@ -1760,7 +1752,6 @@ public class MainActivity extends Activity {
             + "; echo " + (toastStart ? 1 : 0) + " > " + STATE + "/toast_start"
             + "; echo " + warnPct + " > " + STATE + "/warn_pct"
             + "; echo " + dropPct + " > " + STATE + "/drop_pct"
-            + "; echo " + decode + " > " + STATE + "/decode"
             + "; echo " + interval + " > " + STATE + "/interval_s";
         String r = runRoot(cmd);
         if (r.startsWith("ERR")) return r;
@@ -1772,7 +1763,6 @@ public class MainActivity extends Activity {
         popSeg.select(toastStart ? 1 : 0);
         int i = 0; while (i < INTERVALS.length && INTERVALS[i] != interval) i++;
         intSeg.select(i);                   // none lit if the file holds another value
-        decSeg.select(decode);
         warnStep.show(warnPct);
         dropStep.show(dropPct);
     }

@@ -460,7 +460,10 @@ load_cfg() {
     DIP_PCT=$(cfg dip_pct 20)       # a "collapse": falling below this while parked,
     DIP_DROP=$(cfg dip_drop 50)     # or by this many points or more
     DIP_DAYS=$(cfg dip_days 30)     # collapses counted over this many days
-    DECODE=$(cfg decode 1)        # 0 auto, 1 int = probe-confirmed, 2 float
+    # The Decode setting is gone: on a car that sends the 12V as a whole number (every car
+    # so far), Float turned 95% into 0 (issue #28). Auto tells the two apart by the raw value
+    # (a whole number 0-100 is far below any float of 1 or more), so the file is ignored.
+    DECODE=0
     TOAST_START=$(cfg toast_start 0)
     MAX_LINES=$(cfg max_lines 4000)
     POLL=$(cfg poll_s 15)

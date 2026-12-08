@@ -244,6 +244,14 @@ t_Z3() {
     rm -rf "$T"; echo "  Z3 an old 0 isn't the previous reading: ok"
 }
 
+# Z4: an old Decode setting of Float (issue #28) is ignored: 0x5f is 95%, not 0
+t_Z4() {
+    T=$(mktemp -d); setup "$T"; echo 0000005f > "$T/socval"; echo 2 > "$T/state/decode"
+    run "$T" 3
+    grep -q '^pct10=950$' "$T/state/status" || fail "Z4: Float setting must be ignored (95.0%)"
+    rm -rf "$T"; echo "  Z4 old Decode=Float ignored: ok"
+}
+
 # O: a short stop (screen off < min_off_s) stays the same drive
 t_O() {
     T=$(mktemp -d); setup "$T"
@@ -487,12 +495,12 @@ t_HA6() {
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done
