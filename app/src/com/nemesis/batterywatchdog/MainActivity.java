@@ -621,6 +621,7 @@ public class MainActivity extends Activity {
         if ("disabled".equals(state)) { dial.show(-1, "Off", pal.muted); setPill("Monitor off", pal.muted); }
         else if (p >= 0) { dial.show(p, fmt10(p) + "%", low ? pal.amber : pal.green); setPill(low ? "Low" : "OK", low ? pal.amber : pal.green); }
         else if (state.length() == 0) { dial.show(-1, "…", pal.muted); setPill(null, 0); }
+        else if (notReported(status)) { dial.show(-1, "--", pal.muted); setPill("Not reported", pal.muted); }
         else { dial.show(-1, "--", pal.muted); setPill("No reading", pal.muted); }
         updLabel.setText(upd.length() > 0 ? "Read " + time(parse(upd, 0))
                 : "No reading yet. If this lasts, see Settings → Tools → Diagnostics.");
@@ -638,6 +639,8 @@ public class MainActivity extends Activity {
         // banner: the latest warning, else a decode problem, else nothing
         boolean noRead = "no_reading".equals(state);
         if (warn.length() > 0) setBanner("⚠  " + warn);
+        else if (notReported(status)) setBanner("Your car doesn't report its 12V battery level: none of the places it can come from "
+            + "has given one. Nothing is wrong with the battery, but it can't be watched on this car. The main battery still shows.");
         else if (noRead) setBanner("The car gave no 12V level on the last reading. If this lasts, see Settings → Tools → Diagnostics.");
         else setBanner(null);
 
@@ -839,6 +842,15 @@ public class MainActivity extends Activity {
         { "sns_error", "getBATSNSRError" }, { "aux_opt", "get_BAT_AuxBattOpt" },
         { "chg_status", "getChargingStatus" } };
     final Map<String, Integer> txExtra = new HashMap<String, Integer>();
+    /**
+     * Body control's 12V level (getBatSoc_M) and the body bus's (getSocStatus), on the
+     * BCM service (com.hkmc.bcm.IBCMService): the monitor's fallback when the 12V sensor
+     * answers nothing, as the car's own telematics service does (a Creta EV answers 0 from
+     * getBatSoc every time). Looked up by name only, like the extras.
+     */
+    static final String[][] BCM_EXTRAS = { { "bcm_soc_m", "getBatSoc_M" }, { "bcm_soc_status", "getSocStatus" } };
+    static final String BCM_STUB = "Lcom/hkmc/bcm/IBCMService$Stub;";
+    static final byte[] BCM_NEEDLE = "com/hkmc/bcm/IBCMService$Stub;".getBytes();
 
     void startVerification() {
         new Thread(new Runnable() { public void run() {
@@ -865,6 +877,14 @@ public class MainActivity extends Activity {
             verifySource = kv(saved, "source");
             if ("manual-override".equals(verifySource)) return "override";
             for (String[] x : EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
+            for (String[] x : BCM_EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
+            // saved by a version that didn't look up body control's 12V getters: once
+            if (kv(saved, "bcm").length() == 0 && kv(saved, "ext").length() > 0) {
+                StringBuilder lg = new StringBuilder();
+                resolveBcm(lg);
+                writeStateFile("resolve_bcm.log", lg.toString());
+                saveTxn(verifySource);
+            }
             // saved by a version that didn't look up the extra getters: look them up once
             if (kv(saved, "ext").length() == 0 && verifySource.startsWith("/")) {
                 int soc = txSoc, hv = txHv, soh = txSoh;
@@ -881,6 +901,7 @@ public class MainActivity extends Activity {
         if (!missKey.equals(runRoot("cat " + STATE + "/resolve_miss 2>/dev/null").trim())) {
             StringBuilder lg = new StringBuilder();
             String r = resolveByName(lg);
+            if (r != null) resolveBcm(lg);
             runRoot("mkdir -p " + STATE);
             writeStateFile("resolve.log", lg.toString());
             if (r != null) { verifySource = r; saveTxn(r); return "resolved"; }
@@ -952,6 +973,33 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    /** Finds IBCMService$Stub (automotive.odex first) and keeps body control's 12V getters. */
+    void resolveBcm(StringBuilder lg) {
+        java.util.List<File> plain = new java.util.ArrayList<File>(), zips = new java.util.ArrayList<File>();
+        plain.add(new File("/system/framework/automotive.odex"));
+        for (String dname : SEARCH_DIRS) collect(new File(dname), plain, zips, 2);
+        for (File f : plain) {
+            try {
+                if (!f.exists()) continue;
+                boolean hit;
+                try { hit = TxnResolver.fileContains(f, BCM_NEEDLE); }
+                catch (java.io.IOException e) { File c = viaRoot(f); hit = c != null && TxnResolver.fileContains(c, BCM_NEEDLE); if (!hit && c != null) c.delete(); }
+                if (!hit) continue;
+                Map<String, Integer> m;
+                try { m = TxnResolver.transactions(f, BCM_STUB); }
+                catch (java.io.IOException e) { File c = viaRoot(f); m = TxnResolver.transactions(c, BCM_STUB); c.delete(); }
+                if (m.isEmpty()) continue;
+                for (String[] x : BCM_EXTRAS) { Integer n = m.get(x[1]); if (n != null && n > 0) txExtra.put(x[0], n); }
+                lg.append("body control: ").append(f).append(": getBatSoc_M=").append(m.get("getBatSoc_M"))
+                    .append(" getSocStatus=").append(m.get("getSocStatus")).append("\n");
+                return;
+            } catch (Throwable t) {
+                lg.append("  ").append(f).append(": ").append(t).append("\n");
+            }
+        }
+        lg.append("body control: IBCMService not found\n");
+    }
+
     boolean useMap(Map<String, Integer> m) {
         Integer soc = m.get("getBatSoc");
         if (soc == null) return false;
@@ -1004,6 +1052,11 @@ public class MainActivity extends Activity {
                 t.append(x[0]).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
             }
             t.append("ext=1\n");
+            for (String[] x : BCM_EXTRAS) {
+                Integer n = txExtra.get(x[0]);
+                t.append(x[0]).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
+            }
+            t.append("bcm=1\n");
         }
         t.append("source=").append(source).append('\n');
         runRoot("mkdir -p " + STATE);
@@ -1086,6 +1139,16 @@ public class MainActivity extends Activity {
     }
 
     /** Diagnostics text, shown in the dialog and saved by the USB export. */
+    /**
+     * The car has never given a 12V level on this unit, from any source, over 50 readings
+     * and 2 drives (the monitor's ever12v / no12v / no12v_drives). A car that once did
+     * (then went to 0, issue #28) never counts as not reporting.
+     */
+    static boolean notReported(String status) {
+        return !"1".equals(kv(status, "ever12v")) && parse(kv(status, "no12v"), 0) >= 50
+            && parse(kv(status, "no12v_drives"), 0) >= 2;
+    }
+
     String buildDiagnostics() {
         if (hm()) return buildHmDiagnostics();
         StringBuilder d = new StringBuilder();
@@ -1094,6 +1157,11 @@ public class MainActivity extends Activity {
         d.append("verification: ").append(verifyState).append(verifySource.length() > 0 ? " (" + verifySource + ")" : "")
             .append("  soc=").append(txSoc).append(" hv=").append(txHv).append(" soh=").append(txSoh).append("\n");
         d.append("logged too (by name): ").append(txExtra.isEmpty() ? "none" : txExtra.toString()).append("\n");
+        String st12 = runRoot("cat " + STATE + "/status 2>/dev/null");
+        d.append("12V source: ").append(kv(st12, "soc_src").length() > 0 ? kv(st12, "soc_src") : "none")
+            .append("  (sensor raw ").append(kv(st12, "raw")).append(", body control ").append(kv(st12, "bcm_soc_m"))
+            .append(", body bus ").append(kv(st12, "bcm_soc_status")).append(")")
+            .append(notReported(st12) ? "  this car doesn't report the 12V level" : "").append("\n");
         d.append("file writes: ").append(lastWriteMethod.length() > 0 ? lastWriteMethod : "(none yet)").append("\n");
         String txnNow = runRoot("cat " + STATE + "/txn 2>/dev/null").trim();
         d.append("saved numbers (txn) for the monitor: ").append(txnNow.length() > 0 ? txnNow.replace("\n", " ") : "none")
