@@ -38,7 +38,7 @@ esac
 EOT
     printf '#!/bin/sh\necho "$*" >> %s/am\n[ "$2 $3" = "--user 0" ] || { echo "Error: no --user 0 (a broadcast to all users is refused)" >> %s/am_bad; exit 1; }\ncase "$5" in *PANEL_REFRESH) exit 0;; esac\necho "$8" >> %s/toasts\n' "$T" "$T" "$T" > "$T/bin/am"
     printf '#!/bin/sh\ncase "$1" in power) cat %s/disp;; com.hkmc.micom.datc) cat %s/datc 2>/dev/null;; esac\n' "$T" "$T" > "$T/bin/dumpsys"
-    printf '#!/bin/sh\ncase "$1" in sys.boot_completed) cat %s/booted;; *) cat %s/fw;; esac\n' "$T" "$T" > "$T/bin/getprop"
+    printf '#!/bin/sh\ncase "$1" in sys.boot_completed) cat %s/booted;; ro.build.product) cat %s/product 2>/dev/null;; *) cat %s/fw;; esac\n' "$T" "$T" "$T" > "$T/bin/getprop"
     echo 1 > "$T/booted"
     printf '#!/bin/sh\ncat %s/logcat 2>/dev/null\n' "$T" > "$T/bin/logcat"
     printf '10-29 18:42:18.630 I/ECO( 548): {"speed":0,"outTemperature":12,"x":1}\n' > "$T/logcat"
@@ -156,8 +156,32 @@ OutTempF : 0xfe" '{"outTemperature":-3}' -3 eco_log
 temp_case "K decimal or unknown keys ignored" "OutTemp = 77 *glob*
 OutTempF : 41
 OutTempSnsr : 0x64" '{"outTemperature":5}' 5 eco_log
+temp_case "I2 UI log in Celsius (car set to C)" "" "10-30 08:00:00.000 D/Climate( 99): setOutsideTempUIAdvanced::temp = 10 C" 10 ui_log
 temp_case "L newest ECO line wins" "" '{"outTemperature":1}
 {"outTemperature":7}' 7 eco_log
+
+unit_case() {   # unit_case <name> <datc file content or ''> <ro.build.product> <want unit> <want src>
+    T=$(mktemp -d); setup "$T"
+    if [ -n "$2" ]; then printf '%s\n' "$2" > "$T/datc"; fi
+    printf '%s\n' "$3" > "$T/product"
+    run "$T" 2
+    grep -q "^temp_unit=$4\$" "$T/state/status" || fail "$1: temp_unit should be $4 ($(grep temp_unit "$T/state/status" | tr '\n' ' '))"
+    grep -q "^temp_unit_src=$5\$" "$T/state/status" || fail "$1: temp_unit_src should be $5"
+    rm -rf "$T"; echo "  $1: ok"
+}
+unit_case "U1 car set to Celsius (TempUnit 1)" "  TempUnit : 0x1
+  OutTempC : 0x50
+  OutTempF : 0x6e" NEEV23.USA.0000.V016.010.260903 C car_setting
+unit_case "U2 car set to Fahrenheit (TempUnit 2)" "  TempUnit : 0x2
+  OutTempC : 0xff
+  OutTempF : 0x6e" CVEV.CAN.0000.V016.010.260206 F car_setting
+unit_case "U3 no TempUnit, the car fills OutTempC" "OutTempC : 0x50
+OutTempF : 0xff" NEEV23.USA.0000.V016.010.260903 C climate
+unit_case "U4 no TempUnit, only OutTempF valid (US car as seen)" "  OutTempC : 0xff
+  OutTempF : 0x6e" NEEV.CAN.0000.V016.010.260903 F climate
+unit_case "U5 no climate dump, US head unit" "" NEEV23.USA.0000.V016.010.260903 F region
+unit_case "U6 no climate dump, Canadian head unit" "" NEEV.CAN.0000.V016.010.260206 C region
+unit_case "U7 TempUnit 0 not trusted, falls to the region" "TempUnit : 0x0" CEEV.USA.0000.V016.010.260903 F region
 
 # N: temperature is kept when the log line ages out between samples
 t_N() {

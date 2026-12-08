@@ -21,8 +21,8 @@ in order:
 1. The telematics ECO JSON `"outTemperature"` in logcat (whole °C), as
    [hkmc-coldstart-heat](https://github.com/eclipseempire/hkmc-coldstart-heat).
    Matches the dash, but only appears a few minutes into a drive.
-2. The UI log line `setOutsideTempUIAdvanced::temp = N` (°F), coldstart-heat's
-   fallback.
+2. The UI log line `setOutsideTempUIAdvanced::temp = N F` (or `N C` on a car
+   set to Celsius), coldstart-heat's fallback.
 3. `dumpsys com.hkmc.micom.datc`, available right away. On the reference car
    it shows the raw CAN values in hex: `OutTempC : 0xff` and
    `OutTempF : 0x6e`. Decoded as C = 0.5 × raw − 40 and F = raw − 40, so
@@ -35,6 +35,15 @@ in order:
 
 The last value is kept for up to 30 minutes, so the reading doesn't blank
 between log lines.
+
+It is shown in the unit the car shows (`temp_unit`, `temp_unit_src` in the status
+file), looked up every 10 minutes from:
+
+1. `TempUnit` in the same climate dump: the car's own setting. 1 = °C and 2 = °F
+   on these cars (the climate service's `isUnitCelsius`/`isUnitValid`, firmware
+   260903; some older models use 0/1, so 0 isn't trusted).
+2. Which of `OutTempC`/`OutTempF` the car fills: it sends the unit it shows.
+3. The head unit's region: `.USA.` in `ro.build.product` °F, any other °C.
 
 The status file records `temp_src` (`climate`, `eco_log` or `ui_log`) and the
 climate-dump line it looked at (`temp_line`). No transaction numbers are

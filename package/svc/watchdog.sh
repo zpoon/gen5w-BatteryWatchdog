@@ -262,8 +262,11 @@ temp_from_logcat() {
         case "$_c" in ''|'-'|*[!0-9-]*) ;; *) if in_range_c "$_c"; then TEMP_C=$_c; TEMP_SRC=eco_log; return 0; fi;; esac
     fi
     if [ -n "$_ui" ]; then
-        _f=${_ui#*temp = }; _f=${_f%% *}; _f=${_f%%.*}
-        case "$_f" in ''|'-'|*[!0-9-]*) ;; *) _c=$(( (_f - 32) * 5 / 9 )); if in_range_c "$_c"; then TEMP_C=$_c; TEMP_SRC=ui_log; return 0; fi;; esac
+        # "temp = 50 F" or, on a car set to Celsius, "temp = 10 C"
+        _f=${_ui#*temp = }; _uu=${_f#* }; _uu=${_uu%% *}; _f=${_f%% *}; _f=${_f%%.*}
+        case "$_f" in ''|'-'|*[!0-9-]*) ;; *)
+            case "$_uu" in C|c) _c=$_f;; *) _c=$(( (_f - 32) * 5 / 9 ));; esac
+            if in_range_c "$_c"; then TEMP_C=$_c; TEMP_SRC=ui_log; return 0; fi;; esac
     fi
     return 1
 }
@@ -279,6 +282,43 @@ read_temp() {
     if temp_from_logcat || temp_from_datc; then TEMP_T=$(now); return; fi
     if [ -n "$TEMP_C" ] && [ $(( $(now) - TEMP_T )) -le 1800 ]; then return; fi
     TEMP_C=""; TEMP_SRC=""
+}
+
+# ---- the unit the car shows the outside temperature in ----------------------
+# Sets TEMP_UNIT (C or F) and TEMP_UNIT_SRC; looked up again every 10 minutes.
+#   1. the climate dump's TempUnit: the car's own setting. 1 = Celsius, 2 = Fahrenheit
+#      on these cars (DATCService.isUnitCelsius / isUnitValid, firmware 260903; some
+#      older models use 0/1, so 0 isn't trusted here).
+#   2. which of OutTempC / OutTempF the car fills: it sends the unit it shows (a US
+#      Ioniq 5 set to Fahrenheit: OutTempC 0xff, OutTempF valid).
+#   3. the head unit's region: a US unit (".USA." in ro.build.product) F, any other C.
+TEMP_UNIT=""; TEMP_UNIT_SRC=""; UNIT_T=-100000
+read_temp_unit() {
+    [ -n "$TEMP_UNIT" ] && [ $(( $(now) - UNIT_T )) -lt 600 ] && return
+    UNIT_T=$(now)
+    _out=$($DUMPSYS com.hkmc.micom.datc 2>/dev/null | grep -iE 'tempunit|outtemp')
+    _u=""; _uc=""; _uf=""
+    lines_on
+    for _x in $_out; do
+        case "$_x" in *:*) ;; *) continue;; esac
+        _k=$(trim "${_x%%:*}"); _v=$(trim "${_x#*:}"); _v=${_v%% *}
+        case "$_v" in 0x*|0X*) ;; *) continue;; esac
+        _n=$(hex2dec "${_v#0[xX]}")
+        case "$_n" in ''|-*|*[!0-9]*) continue;; esac
+        case "$_k" in TempUnit) _u=$_n;; OutTempC) _uc=$_n;; OutTempF) _uf=$_n;; esac
+    done
+    lines_off
+    case "$_u" in
+        1) TEMP_UNIT=C; TEMP_UNIT_SRC=car_setting; return;;
+        2) TEMP_UNIT=F; TEMP_UNIT_SRC=car_setting; return;;
+    esac
+    if [ -n "$_uc" ] && [ "$_uc" -gt 0 ] && [ "$_uc" -lt 254 ]; then TEMP_UNIT=C; TEMP_UNIT_SRC=climate; return; fi
+    if [ -n "$_uc" ] && [ -n "$_uf" ] && [ "$_uf" -gt 0 ] && [ "$_uf" -lt 254 ]; then TEMP_UNIT=F; TEMP_UNIT_SRC=climate; return; fi
+    case "$(getprop ro.build.product 2>/dev/null)" in
+        *.USA.*) TEMP_UNIT=F;;
+        *) TEMP_UNIT=C;;
+    esac
+    TEMP_UNIT_SRC=region
 }
 
 # ---- HMG-API readings --------------------------------------------------------
@@ -328,6 +368,7 @@ whole() {   # "-3.5" / "12" -> -3 / 12 (whole degrees, toward zero); nothing if 
 SOH_RAW=""; HV10=""; TEMP_C=""
 sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
     S_RAW=""; S_PCT10=-1
+    read_temp_unit
     if [ -n "$HMGAPI" ]; then
         hm_read
         S_RAW=$HM_SOC; S_PCT10=$(tenths "$HM_SOC")
@@ -388,6 +429,8 @@ write_status() {   # state
         echo "temp_c=$TEMP_C"
         echo "temp_src=$TEMP_SRC"
         echo "temp_line=$TEMP_LINE"
+        echo "temp_unit=$TEMP_UNIT"
+        echo "temp_unit_src=$TEMP_UNIT_SRC"
         echo "parked_min=$PARK_MIN"
         echo "parked_drop10=$PARK_DROP10"
         echo "parked_rate10_day=$PARK_RATE10"
