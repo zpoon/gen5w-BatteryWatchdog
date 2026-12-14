@@ -209,6 +209,30 @@ t_X() {
     rm -rf "$T"; echo "  X collapses while parked: warned, counted: ok"
 }
 
+# LW: "12V battery low" pops up once, not at every start: again only after a further
+# drop of 5 points, or once the 12V was back at the warning level (#33)
+t_LW() {
+    T=$(mktemp -d); setup "$T"; echo 00000038 > "$T/socval"          # 56 %
+    off() { echo "mWakefulness=Asleep" > "$T/disp"; }
+    on()  { echo "mWakefulness=Awake" > "$T/disp"; }
+    (   sleep 3; off; sleep 3; on                                     # 56 again: no pop-up
+        sleep 3; off; sleep 3; echo 00000034 > "$T/socval"; on        # 52: not 5 lower yet
+        sleep 3; off; sleep 3; echo 00000032 > "$T/socval"; on        # 50: 6 lower, pops up
+        sleep 3; off; sleep 3; echo 00000041 > "$T/socval"; on        # 65: recovered
+        sleep 3; off; sleep 3; echo 00000039 > "$T/socval"; on        # 57: low again, pops up
+    ) &
+    run "$T" 60; wait
+    n=$(grep -c '12V battery low' "$T/toasts" 2>/dev/null)
+    [ "$n" = 3 ] || fail "LW: expected 3 low pop-ups (56, 50, 57), got $n: $(tr '\n' '|' < "$T/toasts")"
+    grep -q '12V battery low: 56.0%' "$T/toasts" || fail "LW: first low pop-up"
+    grep -q '12V battery low: 52.0%' "$T/toasts" && fail "LW: 52 is less than 5 points below 56"
+    grep -q '12V battery low: 50.0%' "$T/toasts" || fail "LW: 50 is 6 points below 56"
+    grep -q '12V battery low: 57.0%' "$T/toasts" || fail "LW: after a recovery the next low pops up again"
+    [ "$(grep -c 'battery low' "$T/state/warnings")" = 3 ] || fail "LW: the warning list should have the 3 shown"
+    grep -q 'low again, already warned at 56.0%' "$T/out" || fail "LW: the log should say why there was no pop-up"
+    rm -rf "$T"; echo "  LW low warning once until it drops further or recovers: ok"
+}
+
 # S: an old scale_x10 file (the setting is gone) doesn't change the reading: 1 raw = 1 %
 t_S() {
     T=$(mktemp -d); setup "$T"; echo 5 > "$T/state/scale_x10"
@@ -565,12 +589,12 @@ t_HA6() {
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done

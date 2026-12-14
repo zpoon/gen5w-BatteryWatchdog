@@ -31,7 +31,9 @@ helps just as much.
 - **12V charge level** at the start of every drive and every 5 minutes while
   the screen is on.
 - **Warnings on the head unit screen** when:
-  - the 12V is **low** when you start the car (default: below 60 %),
+  - the 12V is **low** when you start the car (default: below 60 %). It pops
+    up once, then again only if it falls 5 more points or after it has been
+    back above that level,
   - it **dropped a lot while parked** (default: 15 points or more),
   - it **didn't recover during your last drive** (a drive of 20+ minutes that
     ended lower than it started).
@@ -140,8 +142,8 @@ The home screen shows, from left to right:
   with a tick at that level), when it was read, the main battery charge and the
   outside temperature.
 - **Four tiles:** how much the 12V changed while the car was parked before
-  this drive (and for how long), the average parked drain per day over the
-  last 7 days (and how many times the car recharged the 12V while parked),
+  this drive (and for how long), how much it changed per day parked over the
+  last 7 days (− when it fell, + when the car topped it up) (and how many times the car recharged the 12V while parked),
   the lowest start of the last 7 days, and HV battery health. A tile gets an
   amber outline when its number is past a warning level.
 - **Your last 30 drives:** each drive is a bar from the 12V at the start
@@ -189,7 +191,8 @@ computer or phone. It has:
   and each collapse with the reading before, after, and at the end of that
   drive;
 - the five lowest 12V starts, with dates;
-- week by week: drives, average and lowest start, parked drain per day, and
+- week by week: drives, average and lowest start, change per day parked (− fell,
+  + rose), and
   how often the car recharged the 12V while parked;
 - every warning, with its date.
 

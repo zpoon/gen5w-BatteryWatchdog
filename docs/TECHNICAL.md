@@ -205,7 +205,7 @@ State and settings: `/data/nemesis/state/battery.watchdog/`
 | `warnings` | every warning raised, timestamped |
 | `status` | latest state, read by the app |
 | `sess_start`, `last` | first and most recent sample of the current drive |
-| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
+| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `low_again` (points further down before "12V battery low" pops up again, default 5; state in `low_warned`), `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
 
 `pct10` and `hv10` are tenths of a percent (`725` = 72.5 %).
 

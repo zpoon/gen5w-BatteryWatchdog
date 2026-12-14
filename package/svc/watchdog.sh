@@ -484,6 +484,7 @@ load_cfg() {
     EARLY_MIN=$(cfg early_min 15)    # to measure how quickly the 12V recovers (charge acceptance)
     SETTLE=$(cfg settle_s 30)
     WARN_PCT=$(cfg warn_pct 60)
+    LOW_AGAIN=$(cfg low_again 5)     # points further down before "12V battery low" pops up again
     DROP_PCT=$(cfg drop_pct 15)
     DIP_PCT=$(cfg dip_pct 20)       # a "collapse": falling below this while parked,
     DIP_DROP=$(cfg dip_drop 50)     # or by this many points or more
@@ -583,6 +584,21 @@ session_start() {   # reason
     else
         [ "$S_PCT10" -lt $((WARN_PCT * 10)) ] && WARN_TEXT="12V battery low: $(fmt10 "$S_PCT10")%"
     fi
+    # "12V battery low" once, not at every start: again only after a further drop of
+    # LOW_AGAIN points, or once the 12V has been back at the warning level (#33: the
+    # same 68-70 % warning nine times in a night, mostly the head unit's own wake-ups).
+    # The status keeps the warning either way; only the pop-up and the log entry wait.
+    LOW_QUIET=""
+    if [ "$S_PCT10" -ge $((WARN_PCT * 10)) ]; then
+        rm -f "$STATE/low_warned"
+    elif [ -n "$WARN_TEXT" ] && [ "$DIP" != 1 ]; then
+        _lw=""; [ -r "$STATE/low_warned" ] && read -r _lw < "$STATE/low_warned"
+        if [ "$_lw" -gt 0 ] 2>/dev/null && [ "$S_PCT10" -gt $((_lw - LOW_AGAIN * 10)) ]; then
+            LOW_QUIET=1
+        else
+            put "$STATE/low_warned" "$S_PCT10"
+        fi
+    fi
     if [ -n "$PE_P" ] && [ "$PE_P" -gt 0 ] 2>/dev/null; then
         DROP=$((PE_P - S_PCT10))
         # how long it sat since the last sample of the previous drive
@@ -608,7 +624,9 @@ session_start() {   # reason
     fi
     put "$STATE/sess_start" "$SESS_T $SESS_P"
     put "$STATE/last" "$SESS_T $SESS_P"
-    if [ -n "$WARN_TEXT" ]; then
+    if [ -n "$WARN_TEXT" ] && [ -n "$LOW_QUIET" ] && [ "$WARN_TEXT" = "12V battery low: $(fmt10 "$S_PCT10")%" ]; then
+        log "low again, already warned at $(fmt10 "$_lw")%: $WARN_TEXT (no pop-up)"
+    elif [ -n "$WARN_TEXT" ]; then
         [ -n "$TEMP_C" ] && WARN_TEXT="$WARN_TEXT, outside $(( TEMP_C * 9 / 5 + 32 ))F"
         log "WARN $WARN_TEXT"; echo "$(now) $WARN_TEXT" >> "$STATE/warnings"; toast "$WARN_TEXT"
     elif [ "$TOAST_START" = "1" ]; then

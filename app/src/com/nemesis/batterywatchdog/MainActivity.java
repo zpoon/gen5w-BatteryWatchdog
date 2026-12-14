@@ -211,7 +211,7 @@ public class MainActivity extends Activity {
         tiles = row();
         tileRowA = row(); tileRowB = row();
         tParked = new Tile("Parked before this drive");
-        tDrain  = new Tile("Parked drain, last 7 days");
+        tDrain  = new Tile("Parked change, last 7 days");
         tLowest = new Tile("Lowest start, last 7 days");
         tSoh    = new Tile("HV battery health");
         tileRowA.addView(tParked.v, tileLp(false)); tileRowA.addView(tDrain.v, tileLp(true));
@@ -672,7 +672,7 @@ public class MainActivity extends Activity {
         }
 
         int sohNow = readSoh();
-        if (sohNow < 0) sohNow = parse(soh, -1);   // fall back to the service's last value
+        if (sohNow < 0) sohNow = sohOk(parse(soh, -1));   // fall back to the service's last value
         showSoh(sohNow);
 
         chart.setData(lastN(drives, 30), warnPct * 10, dropPct * 10);
@@ -793,6 +793,10 @@ public class MainActivity extends Activity {
     }
 
     // green >= 90, amber 75-89, red < 75, plain if unknown
+    /** A health index from the service's status: 1-100, else -1. The service logs the car's raw value, and
+     *  some cars send 0 (seen on a 2022 EV6 kept plugged in at a 60 % limit, #31): that's no reading, not 0 %. */
+    static int sohOk(int v) { return v > 0 && v <= 100 ? v : -1; }
+
     void showSoh(int v) {
         if (v < 0)        tSoh.set("--", "Not available", pal.text, false);
         else if (v >= 90) tSoh.set(v + "%", "Good", pal.green, false);
@@ -1472,7 +1476,7 @@ public class MainActivity extends Activity {
     String buildReport() {
         String status = runRoot("cat " + STATE + "/status 2>/dev/null");
         int soh = readSoh();
-        if (soh < 0) soh = parse(kv(status, "soh_raw"), -1);
+        if (soh < 0) soh = sohOk(parse(kv(status, "soh_raw"), -1));
         return Report.build(loadDrives(status), runRoot("cat " + STATE + "/warnings 2>/dev/null"), warnPct, dropPct,
                 parse(kv(status, "pct10"), -1), parseL(kv(status, "updated"), 0), soh,
                 fw.length() > 0 ? fw : "?", appVersion(), System.currentTimeMillis() / 1000, java.util.TimeZone.getDefault());
