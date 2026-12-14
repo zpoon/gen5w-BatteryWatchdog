@@ -166,7 +166,7 @@ final class Report {
             }
 
             b.append("\nWEEK BY WEEK\n");
-            b.append("  Week of   Drives  Avg start  Lowest start  Parked drain/day  Recharged while parked\n");
+            b.append("  Week of   Drives  Avg start  Lowest start  Parked, per day   Recharged while parked\n");
             for (Week w : weeks(drives, warn10, tz)) {
                 int r = w.drainPerDay();
                 b.append("  ").append(pad(wk.format(new Date(w.start * 1000)), 10))
@@ -201,9 +201,10 @@ final class Report {
         b.append("\nABOUT THESE NUMBERS\n");
         b.append("  The 12V figures are the car's own estimate of the 12V battery's charge, read from\n");
         b.append("  the head unit's telematics service while the screen is on. They are not a voltage\n");
-        b.append("  reading or a load test. \"Parked drain\" is how much that estimate fell while the car\n");
-        b.append("  was off (stops of an hour or more), per day; \"recharged while parked\" counts stops\n");
-        b.append("  where it rose instead, i.e. the car topped the 12V up. Warnings: below ").append(warnPct)
+        b.append("  reading or a load test. \"Parked, per day\" is how much that estimate moved while the\n");
+        b.append("  car was off (stops of an hour or more), per day: - when it fell, + when it rose;\n");
+        b.append("  \"recharged while parked\" counts stops where it rose, i.e. the car topped the 12V up.\n");
+        b.append("  Warnings: below ").append(warnPct)
          .append("% at the\n  start of a drive, a drop of ").append(dropPct).append(" points or more while parked, or a collapse:\n")
          .append("  below ").append(DIP_PCT).append("% after being above it, or a drop of ").append(DIP_DROP).append(" points or more.\n");
         return b.toString();

@@ -20,7 +20,7 @@ final class ShareZip {
     private ShareZip() {}
 
     /** files kept in a share zip; the rest of the state dir stays private */
-    static final String[] SHARE_FILES = { "log.old.csv", "log.csv", "sessions", "warnings", "dips", "interval_s", "warn_pct", "drop_pct" };
+    static final String[] SHARE_FILES = { "log.old.csv", "log.csv", "bms.csv", "sessions", "warnings", "dips", "interval_s", "warn_pct", "drop_pct" };
     /** 1980-01-02 12:00 UTC: just after the earliest time a zip entry can hold, in any time zone */
     static final long FIXED_TIME = 315662400000L;
 
@@ -60,7 +60,7 @@ final class ShareZip {
             for (String name : SHARE_FILES) {
                 String c = raw.get(name);
                 if (c == null) continue;
-                if (name.startsWith("log")) c = shiftLines(c, shift, ',');
+                if (name.startsWith("log") || name.equals("bms.csv")) c = shiftLines(c, shift, ',');
                 else if (name.equals("sessions") || name.equals("warnings") || name.equals("dips")) c = shiftLines(c, shift, ' ');
                 put(z, "raw/" + name, c);
             }
