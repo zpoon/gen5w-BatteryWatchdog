@@ -668,7 +668,21 @@ t_HA6() {
 # together) makes the service miss those short gaps. Output is kept per case and printed
 # in order.
 JOBS=${BWD_TEST_JOBS:-12}
-CASES="A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2"
+# O2: a second copy started on the same state (an install's restart while the first
+# still runs): the newer one takes over, the older one stops, one drive is logged
+t_O2() {
+    T=$(mktemp -d); setup "$T"
+    BWD_TEST_PATH="$T/bin" BWD_STATE="$T/state" BWD_TEST=1 BWD_TEST_LOOPS=40 "$SH" "$ROOT/package/svc/watchdog.sh" > "$T/out1" 2>&1 &
+    p1=$!; sleep 3
+    run "$T" 6
+    i=0; while kill -0 "$p1" 2>/dev/null && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+    kill -0 "$p1" 2>/dev/null && { kill "$p1"; fail "O2: the older copy kept running"; }
+    grep -q 'a newer copy of the monitor started' "$T/out1" || { cat "$T/out1"; fail "O2: the older copy should say why it stopped"; }
+    grep -q 'a newer copy' "$T/out" && fail "O2: the newer copy stopped"
+    rm -rf "$T"; echo "  O2 a second copy takes over, the first stops: ok"
+}
+
+CASES="A A2 B C D E F N O O2 Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2"
 OUT=$(mktemp -d)
 FAILED=""
 set -- $CASES

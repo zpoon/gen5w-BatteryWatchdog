@@ -721,6 +721,7 @@ tally12() {   # [drive]
 # ---- a new drive: compare with the previous one and warn -----------------------
 session_start() {   # reason
     [ "$SETTLE" -gt 0 ] 2>/dev/null && sleep "$SETTLE"
+    still_owner
     sample; tally12 drive; bms_take
     append start "$S_RAW" "$S_PCT10"
     SESS_T=$(now); SESS_P=$S_PCT10; LAST_SAMPLE=$SESS_T
@@ -895,6 +896,18 @@ load_cfg
 LINES=$(cfg lines 0)
 log "v$VERSION start; enabled=$ENABLED interval=${INTERVAL}s poll=${POLL}s gap=${GAP}s decode=$DECODE clock_ok=$CLOCK_OK now=$(now) uptime=$(cat /proc/uptime 2>/dev/null)"
 
+# One monitor at a time: the newest start takes over (watch.owner), and an older copy
+# still running stops at its next check. An install's postinstall restarts the service
+# while the copy NEMESIS started at install can keep going (seen on a US Ioniq 5,
+# 0.8.1-beta.148: two copies logged the same drive, 3 minutes apart).
+ME="$$ $(uptime_s)"
+put "$STATE/watch.owner" "$ME"
+still_owner() {
+    [ "$(cat "$STATE/watch.owner" 2>/dev/null)" = "$ME" ] && return 0
+    log "a newer copy of the monitor started (pid $(cat "$STATE/watch.owner" 2>/dev/null)), this one (pid $$) stops"
+    exit 0
+}
+
 # wait (bounded) for Android to finish booting and the telematics service to register.
 # NEMESIS can start this service a few seconds into the boot (seen on an Ioniq 6 at
 # 3.6 s uptime), long before either. `service check` answers "Service X: not found"
@@ -903,6 +916,7 @@ log "v$VERSION start; enabled=$ENABLED interval=${INTERVAL}s poll=${POLL}s gap=$
 i=0; WAIT_MAX=${BWD_WAIT_MAX:-300}
 [ -n "$HMGAPI" ] && log "HMG-API mod $HMGAPI_MOD; state in $STATE" && take_over_state
 while [ "$i" -lt "$WAIT_MAX" ]; do
+    still_owner
     if [ "$(getprop sys.boot_completed 2>/dev/null)" = 1 ]; then
         [ -n "$HMGAPI" ] && break
         case "$(service check "$SVC" 2>/dev/null)" in *": found"*) break ;; esac
@@ -929,6 +943,7 @@ LOOPS=0
 START_UP=$(uptime_s)
 
 while :; do
+    still_owner
     load_cfg
     if mod_active; then
         [ "$IDLE" = 1 ] || log "the HMG-API mod $MOD_ID is installed and on: this copy stays idle"
