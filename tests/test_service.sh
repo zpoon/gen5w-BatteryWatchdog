@@ -21,13 +21,33 @@ setup() {
 #!/bin/sh
 case "\$1" in
 check) if [ -e $T/svc_down ]; then echo "Service \$2: not found"; else echo "Service \$2: found"; fi; exit 0;;
-list)  [ -e $T/svc_down ] && exit 0; echo "17	tm_hscan_service: [\$(cat $T/iface)]"; exit 0;;
+list)  [ -e $T/svc_down ] && exit 0; echo "17	tm_hscan_service: [\$(cat $T/iface)]"
+       [ -e $T/bcm_iface ] && echo "30	com.hkmc.micom.bcm: [\$(cat $T/bcm_iface)]"
+       [ -e $T/sys_iface ] && echo "31	com.hkmc.micom.system: [\$(cat $T/sys_iface)]"; exit 0;;
 esac
+if [ "\$2" = com.hkmc.micom.system ]; then
+    echo "sys:\$3" >> $T/calls
+    case "\$3" in
+    83) echo "Result: Parcel(00000000 \$(cat $T/boot 2>/dev/null || echo 00000001)   '........')";;
+    *)  echo "Result: Parcel(00000000 00000000   '........')";;
+    esac
+    exit 0
+fi
+if [ "\$2" = com.hkmc.micom.bcm ]; then
+    echo "bcm:\$3" >> $T/calls
+    case "\$3" in
+    17) echo "Result: Parcel(00000000 \$(cat $T/ign 2>/dev/null || echo 00000001)   '........')";;
+    50) echo "Result: Parcel(00000000 \$(cat $T/bcm_m 2>/dev/null || echo ffffffff)   '........')";;
+    51) echo "Result: Parcel(00000000 \$(cat $T/bcm_st 2>/dev/null || echo ffffffff)   '........')";;
+    *)  echo "Result: Parcel(00000000 00000000   '........')";;
+    esac
+    exit 0
+fi
 echo "\$3" >> $T/calls
 case "\$3" in
 \$(cat $T/txn_soc)) echo "Result: Parcel(00000000 \$(cat $T/socval)   '....S...')";;
 214) echo "Result: Parcel(00000000 00000064   'd...')";;
-74)  echo "Result: Parcel(00000000 428d0000   '.......B')";;
+74)  echo "Result: Parcel(00000000 \$(cat $T/hvval)   '.......B')";;
 140) echo "Result: Parcel(00000000 00000002   '........')";;
 141) echo "Result: Parcel(00000000 00000000   '........')";;
 142) echo "Result: Parcel(00000000 00000001   '........')";;
@@ -44,8 +64,10 @@ EOT
     printf '10-29 18:42:18.630 I/ECO( 548): {"speed":0,"outTemperature":12,"x":1}\n' > "$T/logcat"
     chmod +x "$T/bin/"*
     echo 00000053 > "$T/socval"; echo 137 > "$T/txn_soc"
+    echo 428d0000 > "$T/hvval"
     echo "mWakefulness=Awake" > "$T/disp"
     echo "$KNOWN_FW" > "$T/fw"; echo "$IFACE" > "$T/iface"
+    echo 0 > "$T/state/bms_diag"   # no background MicomD reader unless a case wants one (M1, M2)
     : > "$T/calls"
 }
 run() {   # run <dir> <loops>
@@ -198,12 +220,207 @@ t_X() {
     rm -rf "$T"; echo "  X collapses while parked: warned, counted: ok"
 }
 
+# LW: "12V battery low" pops up once, not at every start: again only after a further
+# drop of 5 points, or once the 12V was back at the warning level (#33)
+t_LW() {
+    T=$(mktemp -d); setup "$T"; echo 00000038 > "$T/socval"          # 56 %
+    off() { echo "mWakefulness=Asleep" > "$T/disp"; }
+    on()  { echo "mWakefulness=Awake" > "$T/disp"; }
+    (   sleep 3; off; sleep 3; on                                     # 56 again: no pop-up
+        sleep 3; off; sleep 3; echo 00000034 > "$T/socval"; on        # 52: not 5 lower yet
+        sleep 3; off; sleep 3; echo 00000032 > "$T/socval"; on        # 50: 6 lower, pops up
+        sleep 3; off; sleep 3; echo 00000041 > "$T/socval"; on        # 65: recovered
+        sleep 3; off; sleep 3; echo 00000039 > "$T/socval"; on        # 57: low again, pops up
+    ) &
+    run "$T" 60; wait
+    n=$(grep -c '12V battery low' "$T/toasts" 2>/dev/null)
+    [ "$n" = 3 ] || fail "LW: expected 3 low pop-ups (56, 50, 57), got $n: $(tr '\n' '|' < "$T/toasts")"
+    grep -q '12V battery low: 56.0%' "$T/toasts" || fail "LW: first low pop-up"
+    grep -q '12V battery low: 52.0%' "$T/toasts" && fail "LW: 52 is less than 5 points below 56"
+    grep -q '12V battery low: 50.0%' "$T/toasts" || fail "LW: 50 is 6 points below 56"
+    grep -q '12V battery low: 57.0%' "$T/toasts" || fail "LW: after a recovery the next low pops up again"
+    [ "$(grep -c 'battery low' "$T/state/warnings")" = 3 ] || fail "LW: the warning list should have the 3 shown"
+    grep -q 'low again, already warned at 56.0%' "$T/out" || fail "LW: the log should say why there was no pop-up"
+    rm -rf "$T"; echo "  LW low warning once until it drops further or recovers: ok"
+}
+
+# I1: with the ignition known, the head unit waking itself while parked (screen on,
+# ignition off) is a "wake", not a drive; the drive starts when the car is switched on (#33)
+ign_txn() {   # T: body control's ignition and the system service's start reason, resolved by name
+    printf 'fw=%s\nsoc=137\nhv=74\nsoh=214\nsource=/system/framework/x.odex\next=1\nbcm_ign=17\nsys_bootmode=83\nbcm=2\n' "$KNOWN_FW" > "$T/state/txn"
+    echo com.hkmc.bcm.IBCMService > "$T/bcm_iface"; echo com.hkmc.micom.ISystemService > "$T/sys_iface"
+}
+t_I1() {
+    T=$(mktemp -d); setup "$T"; ign_txn; echo 00000000 > "$T/ign"; echo 000000ff > "$T/boot"
+    ( sleep 5; echo 00000001 > "$T/ign"; echo 00000001 > "$T/boot" ) &
+    run "$T" 10; wait
+    grep -q ',wake,' "$T/state/log.csv" || fail "I1: the wake-up should be logged as a wake"
+    [ "$(grep -c ',start,' "$T/state/log.csv")" = 1 ] || fail "I1: one drive, from when the ignition came on: $(grep -c ',start,' "$T/state/log.csv")"
+    [ "$(grep -n ',wake,' "$T/state/log.csv" | cut -d: -f1)" -lt "$(grep -n ',start,' "$T/state/log.csv" | cut -d: -f1)" ] || fail "I1: the wake comes before the drive"
+    grep -q 'awake with the car off (start: rtc_wakeup): 12V 83.0%, not a drive' "$T/out" || fail "I1: wake log line"
+    grep -q 'session \[.*start=normal' "$T/out" || fail "I1: the drive's start reason"
+    grep -q '^car_on_src=ignition$' "$T/state/status" || fail "I1: drives from the ignition"
+    grep -q '^wakes=1$' "$T/state/status" || fail "I1: one wake-up counted"
+    grep -q '^last_wake=[0-9]* 830 rtc_wakeup$' "$T/state/status" || fail "I1: last wake"
+    rm -rf "$T"; echo "  I1 wake-up while parked isn't a drive; the ignition starts one: ok"
+}
+# I2: the ignition's number without its interface in the service list: not called
+t_I2() {
+    T=$(mktemp -d); setup "$T"; ign_txn; rm "$T/bcm_iface" "$T/sys_iface"
+    run "$T" 3
+    grep -q '^bcm:\|^sys:' "$T/calls" && fail "I2: called body control or the system service without their interfaces"
+    grep -q ',start,' "$T/state/log.csv" || fail "I2: drives from the screen as before"
+    grep -q '^car_on_src=screen$' "$T/state/status" || fail "I2: drives from the screen"
+    rm -rf "$T"; echo "  I2 no interface: screen as before, no calls: ok"
+}
+
+# M1/M2: HV health from the battery controller's answers in MicomD's log (#31, Creta EV)
+bms_frames() {   # bms_frames <byte 31 hex> > logcat file: the 05 block, three cell blocks, a VIN answer
+    _d=""; i=1; while [ $i -le 44 ]; do
+        case $i in 25) b=03;; 26) b=d0;; 28) b=0f;; 29) b=a0;; 31) b=$1;; *) b=00;; esac; _d="$_d $b"; i=$((i + 1)); done
+    echo "12-14 10:00:01.000 D/MicomD(  210): ReceivedData len 47 m => c : ff 40 c7 80 c0 ad 00 2f 62 01 05$_d"
+    for p in 02 03 04; do
+        _c=" 00 00 00"; i=1; while [ $i -le 32 ]; do
+            b=af; [ "$p" = 02 ] && [ $i = 7 ] && b=ad; [ "$p" = 04 ] && [ $i = 11 ] && b=b0; _c="$_c $b"; i=$((i + 1)); done
+        echo "12-14 10:00:02.000 D/MicomD(  210): ReceivedData len 38 m => c : ff 40 c7 80 c0 ad 00 26 62 01 $p$_c"
+    done
+    echo "12-14 10:00:03.000 D/MicomD(  210): ReceivedData len 20 m => c : ff 40 c7 80 c0 ad 00 14 62 f1 90 4b 4d 48 58 58 54 45 53 54 56 49 4e 30 30 30 30 31"
+    echo "12-14 10:00:04.000 D/MicomD(  210): send_data: c => m : ff c7 40 80 40 ad 00 04 22 01 05 37"
+}
+t_M1() {
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/bms_diag"; bms_frames 8d > "$T/logcat"          # 0x8d / 2 = 70.5 %, the car's hv
+    run "$T" 4
+    grep -q '^bms_soh10=976$' "$T/state/status" || fail "M1: SOH 97.6 from bytes 25-26"
+    grep -q '^bms_check=ok$' "$T/state/status" || fail "M1: its battery level matches the car's"
+    grep -q '^cell_min_mv=3460$' "$T/state/status" || fail "M1: lowest cell 3.46 V: $(grep cell_min "$T/state/status")"
+    grep -q '^cell_max_mv=3520$' "$T/state/status" || fail "M1: highest cell 3.52 V"
+    grep -q '^cells=96$' "$T/state/status" || fail "M1: 96 cells in three answers"
+    grep -q '^[0-9]*,976,705,8000,3460,3520,96$' "$T/state/bms.csv" || fail "M1: bms.csv line: $(cat "$T/state/bms.csv" 2>/dev/null)"
+    grep -q "HV health from the battery controller's diagnosis: 97.6%" "$T/out" || fail "M1: log line"
+    # the VIN in the same poll, as ASCII and as hex: nowhere in our files or our log
+    grep -rq 'KMHXXTESTVIN\|4b 4d 48 58\|62 f1 90\|MicomD' "$T/state" "$T/out" && fail "M1: a MicomD line or the VIN was written"
+    rm -rf "$T"; echo "  M1 HV health and cells from the battery controller's answers, nothing raw kept: ok"
+}
+t_M2() {
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/bms_diag"; bms_frames 64 > "$T/logcat"          # 0x64 / 2 = 50 %: not this car's 70.5 %
+    run "$T" 4
+    grep -q '^bms_soh10=$' "$T/state/status" || fail "M2: a block whose battery level doesn't match isn't used"
+    grep -q '^bms_check=mismatch$' "$T/state/status" || fail "M2: check should say mismatch"
+    [ -s "$T/state/bms.csv" ] && fail "M2: nothing logged"
+    rm -rf "$T"; echo "  M2 diagnosis that doesn't match the car isn't used: ok"
+}
+
 # S: an old scale_x10 file (the setting is gone) doesn't change the reading: 1 raw = 1 %
 t_S() {
     T=$(mktemp -d); setup "$T"; echo 5 > "$T/state/scale_x10"
     run "$T" 3
     grep -q '00000053,830' "$T/state/log.csv" || fail "S: 0x53 should read 83.0%, whatever scale_x10 says"
     rm -rf "$T"; echo "  S scale setting ignored: ok"
+}
+
+# Z1: the car answers 0 for the 12V and the main battery (a 2024 Niro, not an EV, and
+# right after a long sleep): no reading, not "12V battery low: 0.0%", no collapse
+t_Z1() {
+    T=$(mktemp -d); setup "$T"; echo 00000000 > "$T/socval"; echo 00000000 > "$T/hvval"
+    echo "1700000000 830" > "$T/state/last"
+    run "$T" 3
+    grep -q '^state=no_reading' "$T/state/status" || fail "Z1: a 0 should be no reading"
+    grep -q '^hv10=$' "$T/state/status" || fail "Z1: a main battery of 0 should be no reading"
+    grep -q 'no valid 12V reading, raw=00000000' "$T/out" || fail "Z1: should log the 0 as no reading"
+    grep -qi 'low\|collapsed\|dropped' "$T/toasts" 2>/dev/null && fail "Z1: warned about a 0: $(cat "$T/toasts")"
+    [ -s "$T/state/dips" ] && fail "Z1: counted a 0 as a collapse"
+    rm -rf "$T"; echo "  Z1 a 12V and main battery of 0 are no reading: ok"
+}
+
+# Z2: a real 12V, but no main battery (0): the 12V works, the main battery stays unknown
+t_Z2() {
+    T=$(mktemp -d); setup "$T"; echo 00000000 > "$T/hvval"
+    run "$T" 3
+    grep -q '^state=ok' "$T/state/status" || fail "Z2: status not ok"
+    grep -q '^pct10=830' "$T/state/status" || fail "Z2: 12V should be 83.0%"
+    grep -q '^hv10=$' "$T/state/status" || fail "Z2: main battery should be unknown"
+    rm -rf "$T"; echo "  Z2 no main battery: ok"
+}
+
+# Z3: a 0 left by an older version as the last reading and drive start: not used as
+# the previous reading (no "dropped" or collapse, no drive logged with 0)
+t_Z3() {
+    T=$(mktemp -d); setup "$T"
+    echo "1700000000 0" > "$T/state/last"; echo "1699990000 0" > "$T/state/sess_start"
+    run "$T" 3
+    grep -q '^state=ok' "$T/state/status" || fail "Z3: status not ok"
+    grep -qi 'dropped\|collapsed\|did not recover' "$T/toasts" 2>/dev/null && fail "Z3: warned from an old 0: $(cat "$T/toasts")"
+    grep -q ' 0 0$' "$T/state/sessions" 2>/dev/null && fail "Z3: logged a drive of 0s"
+    [ -s "$T/state/dips" ] && fail "Z3: counted a collapse from an old 0"
+    rm -rf "$T"; echo "  Z3 an old 0 isn't the previous reading: ok"
+}
+
+# Z4: an old Decode setting of Float (issue #28) is ignored: 0x5f is 95%, not 0
+t_Z4() {
+    T=$(mktemp -d); setup "$T"; echo 0000005f > "$T/socval"; echo 2 > "$T/state/decode"
+    run "$T" 3
+    grep -q '^pct10=950$' "$T/state/status" || fail "Z4: Float setting must be ignored (95.0%)"
+    rm -rf "$T"; echo "  Z4 old Decode=Float ignored: ok"
+}
+
+# B1-B5: body control's 12V level when the sensor has none (a Creta EV answers 0 from
+# getBatSoc every time; the car's own telematics then reads getBatSoc_M, then getSocStatus)
+bcm_txn() {   # T: the sensor's and body control's numbers, resolved by name on this firmware
+    printf 'fw=%s\nsoc=137\nhv=74\nsoh=214\nsource=/system/framework/x.odex\next=1\nbcm_soc_m=50\nbcm_soc_status=51\nbcm=1\n' "$KNOWN_FW" > "$T/state/txn"
+    echo com.hkmc.bcm.IBCMService > "$T/bcm_iface"
+}
+t_B1() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000000 > "$T/socval"; echo 0000004c > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^state=ok' "$T/state/status" || fail "B1: should read body control's value"
+    grep -q '^pct10=760$' "$T/state/status" || fail "B1: 12V should be 76.0% from body control"
+    grep -q '^soc_src=bcm$' "$T/state/status" || fail "B1: source should be bcm"
+    [ "$(grep -c '^137$' "$T/calls")" -le 3 ] || fail "B1: retried the empty sensor"
+    rm -rf "$T"; echo "  B1 sensor 0, body control's value used: ok"
+}
+t_B2() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000000 > "$T/socval"; echo ffffffff > "$T/bcm_m"; echo 00000048 > "$T/bcm_st"
+    run "$T" 3
+    grep -q '^pct10=720$' "$T/state/status" || fail "B2: 12V should be 72.0% from the body bus"
+    grep -q '^soc_src=bcm_status$' "$T/state/status" || fail "B2: source should be bcm_status"
+    rm -rf "$T"; echo "  B2 body control none, body bus used: ok"
+}
+t_B3() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000050 > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^pct10=830$' "$T/state/status" || fail "B3: the sensor's 83% comes first"
+    grep -q '^soc_src=sensor$' "$T/state/status" || fail "B3: source should be sensor"
+    grep -q '^bcm_soc_m=80$' "$T/state/status" || fail "B3: body control's value logged raw"
+    rm -rf "$T"; echo "  B3 sensor first, body control logged: ok"
+}
+t_B4() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; rm "$T/bcm_iface"; echo 00000000 > "$T/socval"; echo 0000004c > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^bcm:' "$T/calls" && fail "B4: called body control without its interface in service list"
+    grep -q '^state=no_reading' "$T/state/status" || fail "B4: no reading"
+    rm -rf "$T"; echo "  B4 body control unverified: not called"
+}
+t_B5() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00000000 > "$T/socval"; echo 00000000 > "$T/bcm_m"; echo ffffffff > "$T/bcm_st"
+    run "$T" 3
+    grep -q '^state=no_reading' "$T/state/status" || fail "B5: every source empty: no reading"
+    grep -q '^ever12v=0$' "$T/state/status" || fail "B5: never had a 12V reading"
+    [ "$(cat "$T/state/no12v")" -ge 1 ] || fail "B5: readings without a 12V level counted"
+    [ "$(cat "$T/state/no12v_drives")" -ge 1 ] || fail "B5: drives without one counted"
+    echo 00000053 > "$T/socval"; run "$T" 3
+    grep -q '^ever12v=1$' "$T/state/status" || fail "B5: a real reading sets ever12v"
+    rm -rf "$T"; echo "  B5 a car with no 12V level is counted: ok"
+}
+
+# B6: a sensor value that doesn't decode (here 0x1234) is shown as no reading, not
+# covered up by body control's value
+t_B6() {
+    T=$(mktemp -d); setup "$T"; bcm_txn; echo 00001234 > "$T/socval"; echo 0000004c > "$T/bcm_m"
+    run "$T" 3
+    grep -q '^state=no_reading' "$T/state/status" || fail "B6: should be no reading"
+    grep -q '^soc_src=$' "$T/state/status" || fail "B6: no source"
+    grep -q '^bcm_soc_m=76$' "$T/state/status" || fail "B6: body control still logged raw"
+    rm -rf "$T"; echo "  B6 sensor value that doesn't decode: not covered up: ok"
 }
 
 # O: a short stop (screen off < min_off_s) stays the same drive
@@ -309,6 +526,17 @@ t_HA9() {
     chmod 644 "$T/state/sessions.unreadable"
     grep -q '^1700000000 1 800 820$' "$T/state/sessions.unreadable" || fail "HA9: moved file keeps its content"
     rm -rf "$T"; echo "  HA9 another user's files: taken over or moved aside: ok"
+}
+
+# HA10: HMG-API gives 0 for the 12V and the main battery: no reading, no warning
+t_HA10() {
+    T=$(mktemp -d); hm_setup "$T"; echo 0 > "$T/hm/battery12v.soc"; echo 0 > "$T/hm/hv.soc"
+    hm_run "$T" 3
+    grep -q '^state=ok' "$T/state/status" && fail "HA10: a 0 shouldn't be a reading"
+    grep -q '^hv10=$' "$T/state/status" || fail "HA10: a main battery of 0 should be unknown"
+    grep -qi 'low\|collapsed' "$T/toasts" 2>/dev/null && fail "HA10: warned about a 0"
+    grep -q ',start,0,0,' "$T/state/log.csv" 2>/dev/null && fail "HA10: logged 0% as a reading"
+    rm -rf "$T"; echo "  HA10 HMG-API 0s are no reading: ok"
 }
 
 # HA2: no 12V reading from HMG-API: "waiting" for the first minutes after a start
@@ -434,18 +662,41 @@ t_HA6() {
     rm -rf "$T"; echo "  HA6 settings from HMG-API: ok"
 }
 
-# Run every case at once: each has its own temp dir, and most of their time is
-# spent in sleeps standing in for the car's screen going off and on. Output is
-# kept per case and printed in order.
+# Run the cases side by side, at most $JOBS at a time (BWD_TEST_JOBS, default 12): each has
+# its own temp dir, and most of their time is spent in sleeps standing in for the car's
+# screen going off and on, but too many at once on a small machine (CI runs three shells
+# together) makes the service miss those short gaps. Output is kept per case and printed
+# in order.
+JOBS=${BWD_TEST_JOBS:-12}
+# O2: a second copy started on the same state (an install's restart while the first
+# still runs): the newer one takes over, the older one stops, one drive is logged
+t_O2() {
+    T=$(mktemp -d); setup "$T"
+    BWD_TEST_PATH="$T/bin" BWD_STATE="$T/state" BWD_TEST=1 BWD_TEST_LOOPS=40 "$SH" "$ROOT/package/svc/watchdog.sh" > "$T/out1" 2>&1 &
+    p1=$!; sleep 3
+    run "$T" 6
+    i=0; while kill -0 "$p1" 2>/dev/null && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+    kill -0 "$p1" 2>/dev/null && { kill "$p1"; fail "O2: the older copy kept running"; }
+    grep -q 'a newer copy of the monitor started' "$T/out1" || { cat "$T/out1"; fail "O2: the older copy should say why it stopped"; }
+    grep -q 'a newer copy' "$T/out" && fail "O2: the newer copy stopped"
+    rm -rf "$T"; echo "  O2 a second copy takes over, the first stops: ok"
+}
+
+CASES="A A2 B C D E F N O O2 Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2"
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
-    ( "t_$c" ) > "$OUT/$c" 2>&1 &
-    echo $! > "$OUT/$c.pid"
-done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X S HA9; do
-    wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
-    cat "$OUT/$c"
+set -- $CASES
+while [ $# -gt 0 ]; do
+    batch=""; n=0
+    while [ $# -gt 0 ] && [ $n -lt "$JOBS" ]; do
+        c=$1; shift; n=$((n + 1)); batch="$batch $c"
+        ( "t_$c" ) > "$OUT/$c" 2>&1 &
+        echo $! > "$OUT/$c.pid"
+    done
+    for c in $batch; do
+        wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
+        cat "$OUT/$c"
+    done
 done
 rm -rf "$OUT"
 [ -z "$FAILED" ] || { echo "FAILED ($SH):$FAILED"; exit 1; }

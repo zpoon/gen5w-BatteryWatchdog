@@ -21,8 +21,6 @@ the read interval) as well as in the app, and either place can change them:
 - The monitor copies them into its one-value files once a minute (clamped: warn
   30-90 %, drop 5-40 points, interval 60-900 s), writing only what changed and
   logging each change. A value that isn't a number keeps the last one.
-- Decode isn't there: HMG-API gives the 12V as a percentage, so the
-  app hides it in HMG-API mode.
 - Test HA6 in `tests/test_service.sh`.
 
 ## One or the other

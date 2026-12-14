@@ -27,6 +27,17 @@ if not re.fullmatch(r"\d+(\.\d+)*", kv.get("package-version", "")): errs.append(
 if len(kv.get("short-desc", "")) > 64: errs.append("short-desc over 64 characters")
 if len(kv.get("detailed-desc", "")) > 256: errs.append("detailed-desc over 256 characters")
 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", kv.get("id", "")) or ".." in kv["id"]: errs.append("bad id")
+# icon: NEMESIS 1.17 shows it in the Store, My Packages and Package Manager whatever the
+# descriptor version (1.16 ignores the key), so the descriptor stays 1.1
+fav = kv.get("favicon", "")
+if fav:
+    import os
+    p = os.path.join(os.path.dirname(sys.argv[1]), fav)
+    if ".." in fav or fav.startswith("/") or not os.path.isfile(p): errs.append("favicon not in the package: " + fav)
+    else:
+        head = open(p, "rb").read(8)
+        if not (head.startswith(b"\x89PNG") or head.startswith(b"\xff\xd8")): errs.append("favicon must be PNG or JPEG")
+        if os.path.getsize(p) > 256 * 1024: errs.append("favicon over 256 KiB")
 if errs: sys.exit("NEMESIS.data: " + "; ".join(errs))
 PY
 ( cd "$STAGE" && zip -r -X "$ROOT/dist/battery.watchdog.zip" . -x '.*' -x '*/.keep' >/dev/null )

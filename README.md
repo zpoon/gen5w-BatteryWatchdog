@@ -31,7 +31,9 @@ helps just as much.
 - **12V charge level** at the start of every drive and every 5 minutes while
   the screen is on.
 - **Warnings on the head unit screen** when:
-  - the 12V is **low** when you start the car (default: below 60 %),
+  - the 12V is **low** when you start the car (default: below 60 %). It pops
+    up once, then again only if it falls 5 more points or after it has been
+    back above that level,
   - it **dropped a lot while parked** (default: 15 points or more),
   - it **didn't recover during your last drive** (a drive of 20+ minutes that
     ended lower than it started).
@@ -40,8 +42,15 @@ helps just as much.
     battery tested. A failing 12V has shown up exactly like this: deep drops
     while parked, each looking fine again after the next drive, in the weeks
     before it died.
-- **Parked drain:** how long the car sat before this drive, how much the 12V
+- **Parked change:** how long the car sat before this drive, how much the 12V
   changed in that time, and the rate per day.
+- **Drives are the car switched on**, not the screen: the head unit wakes
+  itself every half hour for a while after you park, and those wake-ups are
+  kept as parked readings, with the reason the head unit started.
+- **HV battery health from the battery's own diagnosis** on cars whose usual
+  reading stays at 0 (seen on a Creta EV and a 2022 EV6), plus the lowest and
+  highest cell voltage, read from the car's own 5-minute battery check. Nothing
+  is sent to the car.
 - **Context:** main battery charge and outside temperature, since cold weather
   lowers 12V readings.
 - **HV battery health (SOH)** in a color-coded box (display only).
@@ -102,8 +111,10 @@ go to **Package Store**, select **Battery Watchdog** and tap **Install**.
 2. Extract it to the **root** of the USB drive. You should see `NEMESIS.data`
    and a `packages` folder at the top level.
 3. With the car on and **parked**, insert the drive and approve the install.
+   Keep the drive in until NEMESIS says the install is done, then remove it.
 4. Open **Battery Watchdog** from the app list. The first reading appears
-   within about a minute.
+   within about a minute. NEMESIS Manager lists it under **My Packages**
+   (with its icon from NEMESIS 1.17 on).
 
 **To update:** on NEMESIS 1.16 or newer, update from the Package Store, or
 install the new USB bundle over the top and confirm the update. NEMESIS 1.15
@@ -140,8 +151,8 @@ The home screen shows, from left to right:
   with a tick at that level), when it was read, the main battery charge and the
   outside temperature.
 - **Four tiles:** how much the 12V changed while the car was parked before
-  this drive (and for how long), the average parked drain per day over the
-  last 7 days (and how many times the car recharged the 12V while parked),
+  this drive (and for how long), how much it changed per day parked over the
+  last 7 days (− when it fell, + when the car topped it up) (and how many times the car recharged the 12V while parked),
   the lowest start of the last 7 days, and HV battery health. A tile gets an
   amber outline when its number is past a warning level.
 - **Your last 30 drives:** each drive is a bar from the 12V at the start
@@ -189,7 +200,8 @@ computer or phone. It has:
   and each collapse with the reading before, after, and at the end of that
   drive;
 - the five lowest 12V starts, with dates;
-- week by week: drives, average and lowest start, parked drain per day, and
+- week by week: drives, average and lowest start, change per day parked (− fell,
+  + rose), and
   how often the car recharged the 12V while parked;
 - every warning, with its date.
 
