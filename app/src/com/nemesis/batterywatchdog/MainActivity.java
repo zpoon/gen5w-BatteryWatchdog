@@ -211,7 +211,7 @@ public class MainActivity extends Activity {
         tiles = row();
         tileRowA = row(); tileRowB = row();
         tParked = new Tile("Parked before this drive");
-        tDrain  = new Tile("Parked drain, last 7 days");
+        tDrain  = new Tile("Parked change, last 7 days");
         tLowest = new Tile("Lowest start, last 7 days");
         tSoh    = new Tile("HV battery health");
         tileRowA.addView(tParked.v, tileLp(false)); tileRowA.addView(tDrain.v, tileLp(true));
@@ -634,6 +634,8 @@ public class MainActivity extends Activity {
             if (cx.length() > 0) cx.append("\n");
             cx.append("Outside ").append(Math.round(tc * 9 / 5f + 32)).append("°F");
         }
+        String car = carState(status);
+        if (car.length() > 0) { if (cx.length() > 0) cx.append("\n"); cx.append(car); }
         ctxLabel.setText(cx.toString());
 
         // banner: the latest warning, else a decode problem, else nothing
@@ -652,7 +654,7 @@ public class MainActivity extends Activity {
             boolean bad = pDrop >= dropPct * 10;
             String sub = duration(pMin) + (pRate != Integer.MIN_VALUE && pDrop > 0 ? "  ·  −" + fmt10(pRate) + "/day" : "");
             tParked.set(pDrop > 0 ? "−" + fmt10(pDrop) + " pts" : pDrop < 0 ? "+" + fmt10(-pDrop) + " pts" : "No change",
-                    sub, bad ? pal.amber : pal.text, bad);
+                    sub, bad ? pal.amber : pDrop < 0 ? pal.green : pal.text, bad);
         } else {
             tParked.set("--", "Shows after a park", pal.text, false);
         }
@@ -666,16 +668,67 @@ public class MainActivity extends Activity {
             String rech = wk[3] + (wk[3] == 1 ? " recharge" : " recharges") + " while parked";
             if (wk[2] == Integer.MIN_VALUE) tDrain.set("--", "Not enough parked time yet", pal.text, false);
             else tDrain.set((wk[2] > 0 ? "−" + fmt10(wk[2]) : wk[2] < 0 ? "+" + fmt10(-wk[2]) : "0.0") + " /day",
-                    rech, pal.text, false);
+                    rech, wk[2] >= dropPct * 10 ? pal.amber : wk[2] < 0 ? pal.green : pal.text, wk[2] >= dropPct * 10);
             boolean lowStart = wk[1] < warnPct * 10;
             tLowest.set(fmt10(wk[1]) + "%", wk[0] + (wk[0] == 1 ? " drive" : " drives"), lowStart ? pal.amber : pal.text, lowStart);
         }
 
         int sohNow = readSoh();
-        if (sohNow < 0) sohNow = parse(soh, -1);   // fall back to the service's last value
-        showSoh(sohNow);
+        if (sohNow < 0) sohNow = sohOk(parse(soh, -1));   // fall back to the service's last value
+        int bms10 = bmsSoh10(status);
+        cellsText = cells(status);
+        if (sohNow < 0 && bms10 > 0) showSoh10(bms10);   // the battery controller's own diagnosis
+        else showSoh(sohNow);
 
         chart.setData(lastN(drives, 30), warnPct * 10, dropPct * 10);
+        chart.setWakes(loadWakes(status));
+    }
+
+    /** The head unit's wake-ups with the car off ("wake" rows): {time, pct10}; read again only when there's a new one. */
+    String wakesKey = null;
+    List<long[]> wakesCache = new ArrayList<long[]>();
+    List<long[]> loadWakes(String status) {
+        String key = kv(status, "last_wake") + "|" + kv(status, "wakes");
+        if (key.equals(wakesKey)) return wakesCache;
+        List<long[]> out = new ArrayList<long[]>();
+        for (String line : runRoot("grep -h ',wake,' " + STATE + "/log.old.csv " + STATE + "/log.csv 2>/dev/null").split("\n")) {
+            String[] f = line.split(",");
+            if (f.length < 4) continue;
+            long t = parseL(f[0], 0); int p = parse(f[3], -1);
+            if (t > 0 && p > 0) out.add(new long[] { t, p });
+        }
+        wakesKey = key; wakesCache = out;
+        return out;
+    }
+
+    /** "Car on", or "Parked · woke 2:14 AM (timer)": only where the monitor knows the ignition (or READY). */
+    static String carState(String status) {
+        String src = kv(status, "car_on_src");
+        if (!"ignition".equals(src) && !"hmgapi".equals(src)) return "";
+        if ("on".equals(kv(status, "display"))) return "Car on";
+        String[] w = kv(status, "last_wake").split(" ");
+        long t = w.length >= 3 ? parseL(w[0], 0) : 0;
+        if (t <= 0 || t < parseL(kv(status, "updated"), 0)) return "Parked";
+        return "Parked  ·  woke " + new SimpleDateFormat("h:mm a", Locale.US).format(new Date(t * 1000))
+            + " (" + startReason(w[2]) + ")";
+    }
+
+    /** MICOM's boot mode name (svc/watchdog.sh boot_name) in plain words */
+    static String startReason(String m) {
+        if (m.equals("rtc_wakeup")) return "timer";
+        if (m.equals("normal")) return "started";
+        if (m.equals("charging")) return "charging";
+        if (m.equals("12v_low_alert")) return "12V low alert";
+        if (m.equals("battery_alarm")) return "battery alarm";
+        if (m.equals("door_unlock")) return "door unlocked";
+        if (m.equals("door_open")) return "door opened";
+        if (m.equals("trunk_open")) return "trunk opened";
+        if (m.equals("remote_start")) return "remote start";
+        if (m.equals("sms")) return "remote command";
+        if (m.equals("download_reservation") || m.equals("update_reservation")) return "software update";
+        if (m.equals("modem_window_end")) return "telematics";
+        if (m.equals("unknown") || m.length() == 0) return "reason unknown";
+        return m.replace('_', ' ');
     }
 
     static List<long[]> lastN(List<long[]> l, int n) { return l.size() > n ? l.subList(l.size() - n, l.size()) : l; }
@@ -687,6 +740,7 @@ public class MainActivity extends Activity {
         legendItem(b, "●", pal.accent, " end   ");
         legendItem(b, "- -", pal.park, " parked   ");
         legendItem(b, "- -", pal.green, " recharged   ");
+        legendItem(b, "•", pal.muted, " while parked   ");
         legendItem(b, "—", pal.amber, " warn below " + warnPct + "%");
         return b;
     }
@@ -793,11 +847,43 @@ public class MainActivity extends Activity {
     }
 
     // green >= 90, amber 75-89, red < 75, plain if unknown
+    /** A health index from the service's status: 1-100, else -1. The service logs the car's raw value, and
+     *  some cars send 0 (seen on a 2022 EV6 kept plugged in at a 60 % limit, #31): that's no reading, not 0 %. */
+    static int sohOk(int v) { return v > 0 && v <= 100 ? v : -1; }
+
+    /** HV health x10 from the battery controller's diagnosis (the service checked it against the car's battery level), or -1. */
+    static int bmsSoh10(String status) {
+        int v = parse(kv(status, "bms_soh10"), -1);
+        return "ok".equals(kv(status, "bms_check")) && v >= 500 && v <= 1000 ? v : -1;
+    }
+
+    /** "cells 3.46–3.52 V" from the battery controller's diagnosis, or "" */
+    String cellsText = "";
+    static String cells(String status) {
+        int lo = parse(kv(status, "cell_min_mv"), -1), hi = parse(kv(status, "cell_max_mv"), -1);
+        if (!"ok".equals(kv(status, "bms_check")) || lo <= 0 || hi < lo) return "";
+        return String.format(Locale.US, "cells %.2f–%.2f V", lo / 1000f, hi / 1000f);
+    }
+    String sohSub(String grade, boolean diag) {
+        StringBuilder b = new StringBuilder(grade);
+        if (diag) b.append("  ·  battery check");
+        if (cellsText.length() > 0) b.append("  ·  ").append(cellsText);
+        return b.toString();
+    }
+
+    void showSoh10(int v10) {
+        int v = v10 / 10;
+        String t = fmt10(v10) + "%";
+        if (v >= 90)      tSoh.set(t, sohSub("Good", true), pal.green, false);
+        else if (v >= 75) tSoh.set(t, sohSub("Fair", true), pal.amber, true);
+        else              tSoh.set(t, sohSub("Low", true), pal.red, true);
+    }
+
     void showSoh(int v) {
         if (v < 0)        tSoh.set("--", "Not available", pal.text, false);
-        else if (v >= 90) tSoh.set(v + "%", "Good", pal.green, false);
-        else if (v >= 75) tSoh.set(v + "%", "Fair", pal.amber, true);
-        else              tSoh.set(v + "%", "Low", pal.red, true);
+        else if (v >= 90) tSoh.set(v + "%", sohSub("Good", false), pal.green, false);
+        else if (v >= 75) tSoh.set(v + "%", sohSub("Fair", false), pal.amber, true);
+        else              tSoh.set(v + "%", sohSub("Low", false), pal.red, true);
     }
 
     void readNow() {
@@ -848,9 +934,16 @@ public class MainActivity extends Activity {
      * answers nothing, as the car's own telematics service does (a Creta EV answers 0 from
      * getBatSoc every time). Looked up by name only, like the extras.
      */
-    static final String[][] BCM_EXTRAS = { { "bcm_soc_m", "getBatSoc_M" }, { "bcm_soc_status", "getSocStatus" } };
+    static final String[][] BCM_EXTRAS = { { "bcm_soc_m", "getBatSoc_M" }, { "bcm_soc_status", "getSocStatus" },
+            { "bcm_ign", "getIGNStatus" } };
     static final String BCM_STUB = "Lcom/hkmc/bcm/IBCMService$Stub;";
     static final byte[] BCM_NEEDLE = "com/hkmc/bcm/IBCMService$Stub;".getBytes();
+    /** Why the head unit started (MICOM's boot mode), on com.hkmc.micom.system: logged with each drive. */
+    static final String[][] SYS_EXTRAS = { { "sys_bootmode", "getMicomBootMode" } };
+    static final String SYS_STUB = "Lcom/hkmc/micom/ISystemService$Stub;";
+    static final byte[] SYS_NEEDLE = "com/hkmc/micom/ISystemService$Stub;".getBytes();
+    /** Bumped when BCM_EXTRAS / SYS_EXTRAS gain a getter: a saved lookup without it is redone once. */
+    static final String BCM_LOOKUP = "2";
 
     void startVerification() {
         new Thread(new Runnable() { public void run() {
@@ -878,8 +971,9 @@ public class MainActivity extends Activity {
             if ("manual-override".equals(verifySource)) return "override";
             for (String[] x : EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
             for (String[] x : BCM_EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
-            // saved by a version that didn't look up body control's 12V getters: once
-            if (kv(saved, "bcm").length() == 0 && kv(saved, "ext").length() > 0) {
+            for (String[] x : SYS_EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
+            // saved by a version that didn't look up all of body control's getters: once
+            if (!BCM_LOOKUP.equals(kv(saved, "bcm")) && kv(saved, "ext").length() > 0) {
                 StringBuilder lg = new StringBuilder();
                 resolveBcm(lg);
                 writeStateFile("resolve_bcm.log", lg.toString());
@@ -991,7 +1085,15 @@ public class MainActivity extends Activity {
                 if (m.isEmpty()) continue;
                 for (String[] x : BCM_EXTRAS) { Integer n = m.get(x[1]); if (n != null && n > 0) txExtra.put(x[0], n); }
                 lg.append("body control: ").append(f).append(": getBatSoc_M=").append(m.get("getBatSoc_M"))
-                    .append(" getSocStatus=").append(m.get("getSocStatus")).append("\n");
+                    .append(" getSocStatus=").append(m.get("getSocStatus")).append(" getIGNStatus=").append(m.get("getIGNStatus")).append("\n");
+                // the MICOM system service's interface sits in the same framework file
+                try {
+                    Map<String, Integer> sm;
+                    try { sm = TxnResolver.fileContains(f, SYS_NEEDLE) ? TxnResolver.transactions(f, SYS_STUB) : null; }
+                    catch (java.io.IOException e) { File c = viaRoot(f); sm = c != null && TxnResolver.fileContains(c, SYS_NEEDLE) ? TxnResolver.transactions(c, SYS_STUB) : null; if (c != null) c.delete(); }
+                    if (sm != null) for (String[] x : SYS_EXTRAS) { Integer n = sm.get(x[1]); if (n != null && n > 0) txExtra.put(x[0], n); }
+                    lg.append("system: getMicomBootMode=").append(sm == null ? null : sm.get("getMicomBootMode")).append("\n");
+                } catch (Throwable t) { lg.append("system: ").append(t).append("\n"); }
                 return;
             } catch (Throwable t) {
                 lg.append("  ").append(f).append(": ").append(t).append("\n");
@@ -1056,7 +1158,11 @@ public class MainActivity extends Activity {
                 Integer n = txExtra.get(x[0]);
                 t.append(x[0]).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
             }
-            t.append("bcm=1\n");
+            for (String[] x : SYS_EXTRAS) {
+                Integer n = txExtra.get(x[0]);
+                t.append(x[0]).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
+            }
+            t.append("bcm=").append(BCM_LOOKUP).append('\n');
         }
         t.append("source=").append(source).append('\n');
         runRoot("mkdir -p " + STATE);
@@ -1162,6 +1268,16 @@ public class MainActivity extends Activity {
             .append("  (sensor raw ").append(kv(st12, "raw")).append(", body control ").append(kv(st12, "bcm_soc_m"))
             .append(", body bus ").append(kv(st12, "bcm_soc_status")).append(")")
             .append(notReported(st12) ? "  this car doesn't report the 12V level" : "").append("\n");
+        String lw = kv(st12, "last_wake");
+        d.append("drives from: ").append(kv(st12, "car_on_src").length() > 0 ? kv(st12, "car_on_src") : "screen")
+            .append("  last start reason: ").append(kv(st12, "boot_mode").length() > 0 ? kv(st12, "boot_mode") : "unknown")
+            .append("  wake-ups with the car off since the monitor started: ").append(kv(st12, "wakes").length() > 0 ? kv(st12, "wakes") : "0")
+            .append(lw.length() > 0 ? " (last: " + lw + ")" : "").append("\n");
+        int cmin = parse(kv(st12, "cell_min_mv"), -1), cmax = parse(kv(st12, "cell_max_mv"), -1);
+        d.append("battery diagnosis: ").append(kv(st12, "bms_check").length() > 0 ? kv(st12, "bms_check") : "not seen")
+            .append(bmsSoh10(st12) > 0 ? "  HV health " + fmt10(bmsSoh10(st12)) + "%" : "")
+            .append(cmin > 0 && cmax > 0 ? "  cells " + kv(st12, "cells") + ": " + cmin + "-" + cmax + " mV (gap " + (cmax - cmin) + " mV)" : "")
+            .append("\n");
         d.append("file writes: ").append(lastWriteMethod.length() > 0 ? lastWriteMethod : "(none yet)").append("\n");
         String txnNow = runRoot("cat " + STATE + "/txn 2>/dev/null").trim();
         d.append("saved numbers (txn) for the monitor: ").append(txnNow.length() > 0 ? txnNow.replace("\n", " ") : "none")
@@ -1279,7 +1395,7 @@ public class MainActivity extends Activity {
     // ---- export to USB ---------------------------------------------------------
     static final String[] USB_ROOTS = { "/storage/usb0", "/storage/usb1", "/storage/usb2",
             "/mnt/media_rw/usb0", "/mnt/media_rw/usb1" };
-    static final String[] STATE_FILES = { "log.csv", "log.old.csv", "sessions", "warnings", "dips", "status", "txn",
+    static final String[] STATE_FILES = { "log.csv", "log.old.csv", "bms.csv", "sessions", "warnings", "dips", "status", "txn",
             "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start" };
 
     void exportToUsb() {
@@ -1472,7 +1588,8 @@ public class MainActivity extends Activity {
     String buildReport() {
         String status = runRoot("cat " + STATE + "/status 2>/dev/null");
         int soh = readSoh();
-        if (soh < 0) soh = parse(kv(status, "soh_raw"), -1);
+        if (soh < 0) soh = sohOk(parse(kv(status, "soh_raw"), -1));
+        if (soh < 0 && bmsSoh10(status) > 0) soh = (bmsSoh10(status) + 5) / 10;
         return Report.build(loadDrives(status), runRoot("cat " + STATE + "/warnings 2>/dev/null"), warnPct, dropPct,
                 parse(kv(status, "pct10"), -1), parseL(kv(status, "updated"), 0), soh,
                 fw.length() > 0 ? fw : "?", appVersion(), System.currentTimeMillis() / 1000, java.util.TimeZone.getDefault());
@@ -1994,11 +2111,13 @@ public class MainActivity extends Activity {
     // ---- chart ----------------------------------------------------------------
     static class Chart extends View {
         List<long[]> drives = new ArrayList<long[]>();    // {start, end, start_pct10, end_pct10}
+        List<long[]> wakes = new ArrayList<long[]>();     // {time, pct10}: readings while parked (head unit awake, car off)
         int warn10 = 600, drop10 = 150;
         final float d;
         final Paint bar = new Paint(Paint.ANTI_ALIAS_FLAG), startDot = new Paint(Paint.ANTI_ALIAS_FLAG),
                 endDot = new Paint(Paint.ANTI_ALIAS_FLAG), park = new Paint(Paint.ANTI_ALIAS_FLAG),
                 parkBad = new Paint(Paint.ANTI_ALIAS_FLAG), parkUp = new Paint(Paint.ANTI_ALIAS_FLAG),
+                wakeDot = new Paint(Paint.ANTI_ALIAS_FLAG),
                 grid = new Paint(), warnP = new Paint(), text = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         Chart(Context c, float density, Pal p) {
@@ -2010,12 +2129,14 @@ public class MainActivity extends Activity {
             park.setColor(p.park); park.setStrokeWidth(2 * d);
             parkBad.setColor(p.amber); parkBad.setStrokeWidth(2 * d);
             parkUp.setColor(p.green); parkUp.setStrokeWidth(2 * d);
+            wakeDot.setColor(p.muted);
             grid.setColor(p.grid); grid.setStrokeWidth(d);
             warnP.setColor(p.amber); warnP.setStrokeWidth(2 * d);
             text.setColor(p.muted); text.setTextSize(13 * d);
         }
 
         void setData(List<long[]> dr, int w, int drop) { drives = dr; warn10 = w; drop10 = drop; invalidate(); }
+        void setWakes(List<long[]> wk) { wakes = wk; invalidate(); }
 
         @Override
         protected void onDraw(Canvas c) {
@@ -2045,9 +2166,18 @@ public class MainActivity extends Activity {
                 float ys = bottom - (bottom - top) * (r[2] / 10f - lo) / span;
                 float ye = bottom - (bottom - top) * (r[3] / 10f - lo) / span;
                 if (i > 0) {   // parked: previous end -> this start, dashed
-                    long change = r[2] - drives.get(i - 1)[3];
+                    long[] prev = drives.get(i - 1);
+                    long change = r[2] - prev[3];
                     Paint pp = change <= -drop10 ? parkBad : change >= 10 ? parkUp : park;
                     dashed(c, px, py, x, ys, pp);
+                    // readings while parked, placed along that line by their time
+                    long t0 = prev[1], t1 = r[0];
+                    if (t1 > t0) for (long[] wk : wakes) {
+                        if (wk[0] <= t0 || wk[0] >= t1 || wk[1] <= 0) continue;
+                        float wx = px + (x - px) * (wk[0] - t0) / (float) (t1 - t0);
+                        float wky = bottom - (bottom - top) * (wk[1] / 10f - lo) / span;
+                        c.drawCircle(wx, wky, 3 * d, wakeDot);
+                    }
                 }
                 c.drawLine(x, ys, x, ye, bar);
                 c.drawCircle(x, ys, 5 * d, startDot);
