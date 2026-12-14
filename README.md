@@ -111,8 +111,10 @@ go to **Package Store**, select **Battery Watchdog** and tap **Install**.
 2. Extract it to the **root** of the USB drive. You should see `NEMESIS.data`
    and a `packages` folder at the top level.
 3. With the car on and **parked**, insert the drive and approve the install.
+   Keep the drive in until NEMESIS says the install is done, then remove it.
 4. Open **Battery Watchdog** from the app list. The first reading appears
-   within about a minute.
+   within about a minute. NEMESIS Manager lists it under **My Packages**
+   (with its icon from NEMESIS 1.17 on).
 
 **To update:** on NEMESIS 1.16 or newer, update from the Package Store, or
 install the new USB bundle over the top and confirm the update. NEMESIS 1.15
