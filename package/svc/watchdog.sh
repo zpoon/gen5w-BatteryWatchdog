@@ -7,6 +7,13 @@
 #   12V SOC when the sensor has none: service call com.hkmc.micom.bcm <n>, body control's
 #             getBatSoc_M, then getSocStatus (numbers looked up by name, as the car's own
 #             telematics does for its 12V level; a Creta EV answers 0 from getBatSoc)
+#   Car on:   service call com.hkmc.micom.bcm <n>, getIGNStatus (ignition 1 on, a boolean):
+#             a drive is the car switched on, not the screen being on (the head unit wakes
+#             itself every ~30 min for ~2 h after the car is parked, screen and all)
+#   Why the head unit started: service call com.hkmc.micom.system <n>, getMicomBootMode
+#   HV SOH when the car's getter has none: the battery controller's answer to the
+#             car's own 5-minute diagnosis (UDS 22 01 05), read from MicomD's log by
+#             bms_watch below; nothing is sent to the car
 #
 # Runs as a NEMESIS mode=restart service (started on install and at boot, kept
 # alive). Gen5W usually does NOT reboot between drives (QuickBoot / suspend),
@@ -37,6 +44,10 @@ SVC=tm_hscan_service
 BCM_SVC=com.hkmc.micom.bcm
 BCM_IFACE=com.hkmc.bcm.IBCMService
 TX_BCM_M=""; TX_BCM_ST=""; S_SRC=""; X_BCM_M=""; X_BCM_ST=""
+TX_BCM_IGN=""
+SYS_SVC=com.hkmc.micom.system
+SYS_IFACE=com.hkmc.micom.ISystemService
+TX_BOOT=""; BOOT_MODE=""
 # Transaction numbers are NOT hard-wired: see verify() below.
 TX_SOC=""; TX_SOH=""; TX_HVSOC=""
 mkdir -p "$STATE" 2>/dev/null
@@ -152,6 +163,16 @@ display_state() {
         # car on (READY) is what charges the 12V; fall back to the screen if unknown
         case "$(hm_one hv.ready)" in 1) echo on; return ;; 0) echo off; return ;; esac
     fi
+    # the ignition, where body control reports it: what makes a drive, as READY does under
+    # HMG-API. The screen alone also comes on when the head unit wakes itself while parked.
+    if [ -n "$TX_BCM_IGN" ]; then
+        case "$(xread "$TX_BCM_IGN" "$BCM_SVC")" in 1) echo on; return ;; 0) echo off; return ;; esac
+    fi
+    screen_state
+}
+
+# the screen alone (dumpsys power): on, off or unknown
+screen_state() {
     _p=$($DUMPSYS power 2>/dev/null)
     case "$_p" in
         *'mDisplayPowerRequest=policy=OFF'*|*'mDisplayPowerRequest=policy=0'*) echo off; return ;;
@@ -160,6 +181,128 @@ display_state() {
         *'mScreenOn=true'*|*'mInteractive=true'*|*'mWakefulness=Awake'*) echo on; return ;;
     esac
     echo unknown
+}
+
+# ---- HV battery health from the battery controller's own diagnosis -----------
+# On some cars getXEV_Bms_GDS_SOH stays 0 (a Creta EV; a 2022 EV6, #31). The car's own
+# diagnosis service (hscand) asks the battery controller for its status block (UDS
+# 22 01 05) and the cell voltages (22 01 02/03/04) about every 5 minutes, through the
+# MICOM, and MicomD logs the answers:
+#   ... m => c : ff 40 c7 80 c0 ad 00 2f 62 01 05 ff fb 74 0f ...
+# Counting from the byte after "62 01 05" (1 = the first): bytes 25-26 big-endian are
+# SOH x10 (the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level, bytes
+# 28-29 the energy left in 2 Wh steps. In 22 01 02/03/04 the cells start at byte 4, one
+# byte each in 0.02 V steps (32 per answer). Found by a Creta EV owner; credit to
+# go-micomd's EV6 notes for the MICOM diagnosis relay.
+# Read-only: nothing is sent to the car. bms_watch only reads MicomD's log, and keeps
+# numbers only: the same poll also reads the VIN (62 f1 90), so no MicomD line is ever
+# written anywhere, not to our log, the state files or the export. The main loop takes a
+# value only if its battery level matches the car's own reading (hv10) within 2 points,
+# which also catches a car whose answer has another layout.
+BMS_SEEN=$STATE/bms_seen      # bms_watch -> main loop: "<time> <soh10> <dsoc10> <energy_wh>"
+BMS_CELLS=$STATE/bms_cells    # "<time> <lowest mV> <highest mV> <cells>"
+BMS_SOH10=""; BMS_T=0; BMS_CHECK=""; BMS_SEEN_T=0; BMS_LOGGED_T=0; BMS_ROW=""
+CELL_MIN=""; CELL_MAX=""; CELL_N=""
+
+# bms_byte <n> <bytes...>: the n-th byte (1 = first) as a number, or nothing
+bms_byte() {
+    _n=$1; shift
+    [ "$_n" -le $# ] || return 0
+    eval "_x=\${$_n}"
+    case "$_x" in [0-9a-fA-F][0-9a-fA-F]) hex2dec "$_x";; esac
+}
+
+bms_line() {   # one MicomD line: numbers to $BMS_SEEN / $BMS_CELLS, the line itself to nowhere
+    case "$1" in *'m => c'*' 62 01 0'[2345]' '*) ;; *) return 0;; esac
+    _l=${1#*'m => c'}
+    set -f; set -- $_l; set +f
+    while [ $# -ge 3 ]; do
+        if [ "$1" = 62 ] && [ "$2" = 01 ]; then case "$3" in 0[2-5]) break;; esac; fi
+        shift
+    done
+    [ $# -ge 3 ] || return 0
+    _pid=$3; shift 3
+    if [ "$_pid" = 05 ]; then
+        _a=$(bms_byte 25 "$@"); _b=$(bms_byte 26 "$@"); _d=$(bms_byte 31 "$@")
+        _e1=$(bms_byte 28 "$@"); _e2=$(bms_byte 29 "$@")
+        [ -n "$_a" ] && [ -n "$_b" ] && [ -n "$_d" ] || return 0
+        _soh=$(( _a * 256 + _b )); _dsoc=$(( _d * 5 ))
+        [ "$_soh" -ge 500 ] && [ "$_soh" -le 1000 ] && [ "$_dsoc" -le 1000 ] || return 0
+        _e=""; [ -n "$_e1" ] && [ -n "$_e2" ] && _e=$(( (_e1 * 256 + _e2) * 2 ))
+        put "$BMS_SEEN" "$(now) $_soh $_dsoc $_e"
+        return 0
+    fi
+    # cells: bytes 4-35, 0.02 V each; 125-215 (2.5-4.3 V) counts as a cell
+    _i=0; _lo=""; _hi=""; _c=0
+    for _x in "$@"; do
+        _i=$((_i + 1)); [ "$_i" -ge 4 ] || continue; [ "$_i" -le 35 ] || break
+        case "$_x" in [0-9a-fA-F][0-9a-fA-F]) ;; *) continue;; esac
+        _v=$(hex2dec "$_x")
+        [ "$_v" -ge 125 ] && [ "$_v" -le 215 ] || continue
+        _c=$((_c + 1))
+        { [ -z "$_lo" ] || [ "$_v" -lt "$_lo" ]; } && _lo=$_v
+        { [ -z "$_hi" ] || [ "$_v" -gt "$_hi" ]; } && _hi=$_v
+    done
+    [ "$_c" -gt 0 ] || return 0
+    # one answer per block; the three of a poll are combined when the last one comes
+    eval "_CB$_pid=\"$(now) $_lo $_hi $_c\""
+    _t=$(now); _min=""; _max=""; _n=0; _all=1
+    for _p in 02 03 04; do
+        eval "_r=\$_CB$_p"
+        set -- $_r
+        if [ $# -lt 4 ] || [ $((_t - $1)) -gt 180 ]; then _all=""; break; fi
+        { [ -z "$_min" ] || [ "$2" -lt "$_min" ]; } && _min=$2
+        { [ -z "$_max" ] || [ "$3" -gt "$_max" ]; } && _max=$3
+        _n=$((_n + $4))
+    done
+    [ -n "$_all" ] && put "$BMS_CELLS" "$_t $((_min * 20)) $((_max * 20)) $_n"
+    return 0
+}
+
+# Runs in the background for the life of the service. A newer service start takes over
+# (bms.owner), and the old reader stops at its next line; its logcat then ends too.
+bms_watch() {
+    _me=$1
+    logcat -v time -s MicomD:D 2>/dev/null | while IFS= read -r _line; do
+        [ "$(cat "$STATE/bms.owner" 2>/dev/null)" = "$_me" ] || break
+        bms_line "$_line"
+    done
+}
+bms_start() {
+    [ "$(cfg bms_diag 1)" = 1 ] || return 0
+    _me="$$ $(uptime_s)"
+    put "$STATE/bms.owner" "$_me"
+    bms_watch "$_me" > /dev/null 2>&1 &
+}
+
+# main loop: take what bms_watch saw, if its battery level matches the car's (hv10)
+bms_take() {
+    if [ -r "$BMS_SEEN" ]; then
+        read -r _t _soh _dsoc _e < "$BMS_SEEN" 2>/dev/null
+        if [ -n "$_t" ] && [ "$_t" != "$BMS_SEEN_T" ]; then
+            BMS_SEEN_T=$_t
+            if [ -n "$HV10" ] && [ $((_dsoc - HV10)) -le 20 ] && [ $((HV10 - _dsoc)) -le 20 ]; then
+                [ "$BMS_CHECK" = ok ] || log "HV health from the battery controller's diagnosis: $(fmt10 "$_soh")% (its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%)"
+                BMS_SOH10=$_soh; BMS_T=$_t; BMS_CHECK=ok; BMS_ROW="$_t,$_soh,$_dsoc,$_e"
+            elif [ -n "$HV10" ]; then
+                [ "$BMS_CHECK" = mismatch ] || log "the battery controller's diagnosis doesn't match this car: its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%; not used"
+                BMS_CHECK=mismatch
+            fi
+        fi
+    fi
+    _ct=0
+    if [ "$BMS_CHECK" = ok ] && [ -r "$BMS_CELLS" ]; then
+        read -r _ct CELL_MIN CELL_MAX CELL_N < "$BMS_CELLS" 2>/dev/null
+    fi
+    # one line every 30 min at most, for the trend and the export: with the same poll's
+    # cells once they're in (they come in their own answers), or without after 10 min
+    if [ -n "$BMS_ROW" ] && [ $((BMS_T - BMS_LOGGED_T)) -ge 1800 ]; then
+        if [ "$_ct" -ge $((BMS_T - 60)) ] 2>/dev/null; then
+            echo "$BMS_ROW,$CELL_MIN,$CELL_MAX,$CELL_N" >> "$STATE/bms.csv"; BMS_LOGGED_T=$BMS_T; BMS_ROW=""
+        elif [ $(( $(now) - BMS_T )) -ge 600 ]; then
+            echo "$BMS_ROW,,," >> "$STATE/bms.csv"; BMS_LOGGED_T=$BMS_T; BMS_ROW=""
+        fi
+    fi
 }
 
 # ---- binder read -------------------------------------------------------------
@@ -397,6 +540,24 @@ xread() {   # txn [service] -> the reply's first word as a number, or nothing (n
     call_word "$1" "$2" && hex2dec "$RAW"
 }
 
+# Why the head unit started (MICOM's boot mode, SystemProtocol.BootMode): kept with each
+# drive and each wake-up while parked, to tell the car's own checks from a person.
+boot_name() {
+    case "$1" in
+        1) echo normal;; 2) echo door_unlock;; 3) echo alarm;; 4) echo panic;; 5) echo sms;;
+        6) echo cd_eject;; 7) echo door_open;; 8) echo charging;; 9) echo update_reservation;;
+        10) echo rear_seat_reminder;; 11) echo light_on;; 12) echo 12v_low_alert;; 13) echo trunk_open;;
+        14) echo remote_start;; 15) echo battery_alarm;; 16) echo dashcam_alarm;; 17) echo modem_window_end;;
+        18) echo download_reservation;; 255) echo rtc_wakeup;; '') echo "";; *) echo "mode_$1";;
+    esac
+}
+read_boot() {   # sets BOOT_MODE (a name, or empty)
+    BOOT_MODE=""
+    [ -n "$TX_BOOT" ] || return 0
+    _b=$(xread "$TX_BOOT" "$SYS_SVC")
+    case "$_b" in ''|-*) ;; *) BOOT_MODE=$(boot_name "$_b");; esac
+}
+
 append() {   # event raw pct10
     echo "$(now),$1,$2,$3,$SOH_RAW,$HV10,$TEMP_C,$X_SNS_STATE,$X_SNS_INVALID,$X_SNS_ERROR,$X_AUX,$X_CHG" >> "$LOG"
     LINES=$((LINES + 1))
@@ -416,6 +577,16 @@ write_status() {   # state
         echo "bcm_soc_status=$X_BCM_ST"
         echo "soh_raw=$SOH_RAW"
         echo "display=$DISP"
+        echo "car_on_src=$( [ -n "$HMGAPI" ] && echo hmgapi || { [ -n "$TX_BCM_IGN" ] && echo ignition || echo screen; } )"
+        echo "boot_mode=$BOOT_MODE"
+        echo "bms_soh10=$BMS_SOH10"
+        echo "bms_t=$BMS_T"
+        echo "bms_check=$BMS_CHECK"
+        echo "cell_min_mv=$CELL_MIN"
+        echo "cell_max_mv=$CELL_MAX"
+        echo "cells=$CELL_N"
+        echo "wakes=$WAKES"
+        echo "last_wake=$LAST_WAKE"
         echo "session_start=$SESS_T $SESS_P"
         echo "prev_session=$PREV_LINE"
         echo "hv10=$HV10"
@@ -550,7 +721,7 @@ tally12() {   # [drive]
 # ---- a new drive: compare with the previous one and warn -----------------------
 session_start() {   # reason
     [ "$SETTLE" -gt 0 ] 2>/dev/null && sleep "$SETTLE"
-    sample; tally12 drive
+    sample; tally12 drive; bms_take
     append start "$S_RAW" "$S_PCT10"
     SESS_T=$(now); SESS_P=$S_PCT10; LAST_SAMPLE=$SESS_T
     WARN_TEXT=""; PREV_LINE=""
@@ -559,7 +730,8 @@ session_start() {   # reason
         write_status no_reading
         return
     fi
-    log "session [$1]: 12V $(fmt10 "$S_PCT10")% raw=$S_RAW soh_raw=$SOH_RAW hv10=$HV10 temp_c=$TEMP_C"
+    read_boot
+    log "session [$1]: 12V $(fmt10 "$S_PCT10")% raw=$S_RAW soh_raw=$SOH_RAW hv10=$HV10 temp_c=$TEMP_C${BOOT_MODE:+ start=$BOOT_MODE}"
     PS_T=""; PS_P=""; PE_T=""; PE_P=""
     [ -r "$STATE/sess_start" ] && read -r PS_T PS_P < "$STATE/sess_start"
     [ -r "$STATE/last" ] && read -r PE_T PE_P < "$STATE/last"
@@ -659,6 +831,7 @@ isnum() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -gt 0 ] && [ "$1" -l
 verify() {
     VERIFIED=0; TX_SOC=""; TX_SOH=""; TX_HVSOC=""
     TX_SNS_STATE=""; TX_SNS_INVALID=""; TX_SNS_ERROR=""; TX_AUX=""; TX_CHG=""; TX_BCM_M=""; TX_BCM_ST=""
+    TX_BCM_IGN=""; TX_BOOT=""
     if [ -n "$HMGAPI" ]; then
         # HMG-API's map for this car resolves the readings; no numbers here
         hm_read
@@ -677,12 +850,12 @@ verify() {
         VERIFY_WHY=interface_mismatch; return
     fi
     if [ -r "$STATE/txn" ]; then
-        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""; _bm=""; _bs=""
+        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""; _bm=""; _bs=""; _bi=""; _bo=""
         while IFS='=' read -r _k _v; do
             case "$_k" in fw) _fw=$_v;; soc) _soc=$_v;; hv) _hv=$_v;; soh) _soh=$_v;;
                 sns_state) _ss=$_v;; sns_invalid) _si=$_v;; sns_error) _se=$_v;;
                 aux_opt) _ax=$_v;; chg_status) _cs=$_v;; source) _src=$_v;;
-                bcm_soc_m) _bm=$_v;; bcm_soc_status) _bs=$_v;; esac
+                bcm_soc_m) _bm=$_v;; bcm_soc_status) _bs=$_v;; bcm_ign) _bi=$_v;; sys_bootmode) _bo=$_v;; esac
         done < "$STATE/txn"
         if [ -n "$FW" ] && [ "$_fw" = "$FW" ] && isnum "$_soc"; then
             TX_SOC=$_soc
@@ -693,8 +866,11 @@ verify() {
                 isnum "$_ss" && TX_SNS_STATE=$_ss; isnum "$_si" && TX_SNS_INVALID=$_si
                 isnum "$_se" && TX_SNS_ERROR=$_se; isnum "$_ax" && TX_AUX=$_ax; isnum "$_cs" && TX_CHG=$_cs
                 # body control's getters: only with the service reporting the expected interface
-                if { isnum "$_bm" || isnum "$_bs"; } && service list 2>/dev/null | grep "$BCM_SVC" | grep -q "$BCM_IFACE"; then
-                    isnum "$_bm" && TX_BCM_M=$_bm; isnum "$_bs" && TX_BCM_ST=$_bs
+                if { isnum "$_bm" || isnum "$_bs" || isnum "$_bi"; } && service list 2>/dev/null | grep "$BCM_SVC" | grep -q "$BCM_IFACE"; then
+                    isnum "$_bm" && TX_BCM_M=$_bm; isnum "$_bs" && TX_BCM_ST=$_bs; isnum "$_bi" && TX_BCM_IGN=$_bi
+                fi
+                if isnum "$_bo" && service list 2>/dev/null | grep "$SYS_SVC" | grep -q "$SYS_IFACE"; then
+                    TX_BOOT=$_bo
                 fi
             fi
             VERIFIED=1; VERIFY_WHY=resolved_by_name; return
@@ -736,7 +912,7 @@ done
 [ "$i" -ge "$WAIT_MAX" ] && log "Android or $SVC not up after ${WAIT_MAX}s; continuing anyway"
 
 verify
-log "firmware=$FW verify=$VERIFY_WHY soc=$TX_SOC hv=$TX_HVSOC soh=$TX_SOH sensor=$TX_SNS_STATE/$TX_SNS_INVALID/$TX_SNS_ERROR aux=$TX_AUX chg=$TX_CHG bcm=$TX_BCM_M/$TX_BCM_ST waited=${i}s uptime=$(cat /proc/uptime 2>/dev/null)"
+log "firmware=$FW verify=$VERIFY_WHY soc=$TX_SOC hv=$TX_HVSOC soh=$TX_SOH sensor=$TX_SNS_STATE/$TX_SNS_INVALID/$TX_SNS_ERROR aux=$TX_AUX chg=$TX_CHG bcm=$TX_BCM_M/$TX_BCM_ST ign=$TX_BCM_IGN boot=$TX_BOOT waited=${i}s uptime=$(cat /proc/uptime 2>/dev/null)"
 
 DISP=$(display_state)
 PREV_DISP=$DISP
@@ -747,6 +923,8 @@ DIPS_N=0; dips_count
 PARK_MIN=""; PARK_DROP10=""; PARK_RATE10=""
 NEED_SESSION=service_start
 OFF_T=0
+bms_start
+IN_WAKE=""; WAKES=0; LAST_WAKE=""
 LOOPS=0
 START_UP=$(uptime_s)
 
@@ -808,12 +986,34 @@ while :; do
         session_start "$NEED_SESSION"
         NEED_SESSION=""
     elif [ "$DISP" != off ] && [ $((T - LAST_SAMPLE)) -ge "$(cur_interval "$T")" ]; then
-        sample; tally12
+        sample; tally12; bms_take
         append sample "$S_RAW" "$S_PCT10"
         LAST_SAMPLE=$T
         if [ "$S_PCT10" -gt 0 ]; then put "$STATE/last" "$(now) $S_PCT10"; write_status ok; panel_refresh; fi
     fi
 
+    # the head unit awake with the car off (it wakes itself while parked, or for a door,
+    # a remote command, a charge): one reading, logged as "wake", never a drive
+    if [ "$DISP" = off ] && [ -z "$HMGAPI" ] && [ -n "$TX_BCM_IGN" ]; then
+        if [ "$(screen_state)" != off ]; then
+            if [ -z "$IN_WAKE" ]; then
+                IN_WAKE=1; WAKES=$((WAKES + 1))
+                # the status keeps the last drive's reading: the app's current drive is
+                # the status's session start up to its "updated" reading
+                _sp=$S_PCT10; _sr=$S_RAW
+                sample; bms_take; read_boot
+                append wake "$S_RAW" "$S_PCT10"
+                LAST_WAKE="$(now) $S_PCT10 ${BOOT_MODE:-unknown}"
+                log "awake with the car off${BOOT_MODE:+ (start: $BOOT_MODE)}: 12V $(fmt10 "$S_PCT10")%, not a drive"
+                S_PCT10=$_sp; S_RAW=$_sr
+            fi
+        else
+            IN_WAKE=""
+        fi
+    else
+        IN_WAKE=""
+    fi
+    [ "$DISP" != off ] && bms_take
     [ "$DISP" != "$PREV_DISP" ] && log "display $PREV_DISP -> $DISP"
     PREV_DISP=$DISP
     LAST_TICK=$(now)

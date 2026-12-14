@@ -37,6 +37,41 @@ counts the readings and drives without one (`ever12v`, `no12v`, `no12v_drives`);
 50 readings over 2 drives the app says the car doesn't report the 12V level, never on a
 unit that once had one.
 
+**Car on and why the head unit started** (both looked up by name, like the 12V getters,
+and called only when `service list` shows the interface):
+
+| service | txn | getter | used for |
+|---|---|---|---|
+| `com.hkmc.micom.bcm` | 17 (0x11) | `getIGNStatus` | ignition 1 on (a boolean): what makes a drive (`bcm_ign`) |
+| `com.hkmc.micom.system` (`com.hkmc.micom.ISystemService`) | 83 (0x53) | `getMicomBootMode` | why the head unit started (`sys_bootmode`): MICOM's `SystemProtocol.BootMode` |
+
+The numbers are the same on the Ioniq 5 260903, the EV6 US 260507 and Canada 260903 and
+the Creta EV 260430. The head unit wakes itself about every 30 minutes for about 2 hours
+after the car is parked, screen and all; with the screen as the only sign, each wake-up
+counted as a drive (#33). With the ignition known, a wake-up is one `wake` row in
+`log.csv` (a parked reading, never a drive or a warning) and the drive starts when the
+ignition comes on. The start reason (`normal`, `rtc_wakeup`, `charging`, `12v_low_alert`,
+`download_reservation`, `modem_window_end`, ...) goes into the session log line and the
+status (`boot_mode`, `wakes`, `last_wake`).
+
+**HV health from the battery controller's own diagnosis.** On some cars
+`getXEV_Bms_GDS_SOH` stays 0 (a Creta EV; a 2022 EV6, #31). The car's diagnosis service
+(`hscand`) asks the battery controller for its status block (UDS `22 01 05`) and the cell
+voltages (`22 01 02`/`03`/`04`) about every 5 minutes through the MICOM, and `MicomD` logs
+the answers (`... m => c : ... 62 01 05 ...`). A background reader (`bms_watch`,
+`logcat -v time -s MicomD:D`) takes the numbers from them; nothing is sent to the car.
+Counting from the byte after `62 01 05` (1 = the first): bytes 25-26 big-endian are SOH x10
+(the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level, bytes 28-29 the
+energy left in 2 Wh steps; in `22 01 02`-`04` the cells start at byte 4, 0.02 V each. The
+main loop uses a block only when its battery level matches the car's own (`hv10`) within 2
+points (`bms_check` ok or mismatch), which also turns it off on a car whose answer has
+another layout. The app shows it when the car's own getter has nothing. `bms.csv` keeps one
+line every 30 min at most: time, SOH x10, battery level x10, Wh, lowest and highest cell in
+mV, cells. **The same poll reads the VIN (`62 f1 90`): no MicomD line is ever written**, to
+the log, the state files or an export; only the numbers above are. Found by a Creta EV
+owner (not yet checked against an OBD tool); credit to go-micomd's EV6 notes for the
+diagnosis relay. Off with `bms_diag` = 0.
+
 Outside temperature (context only, never used for decisions) is tried from,
 in order:
 
@@ -127,8 +162,9 @@ different firmware, and a wrong interface all result in **zero** binder calls;
 (`battery.watchdog/watch`, root). Gen5W usually suspends rather than reboots
 between drives (QuickBoot), so one service process sees many drives.
 
-- Every `poll_s` (15 s) it checks the display state with `dumpsys power`
-  (detector from hkmc-factory82).
+- Every `poll_s` (15 s) it checks whether the car is on: the ignition
+  (`getIGNStatus`) where it's known, else the display state with `dumpsys power`
+  (detector from hkmc-factory82). Under HMG-API, `hv.ready`.
 - A **new drive** (session) starts when the display comes back on after being
   off for at least `min_off_s` (10 min; shorter stops continue the same
   drive), when the wall clock jumps by `gap_s` (defaults to `min_off_s`)
@@ -205,7 +241,7 @@ State and settings: `/data/nemesis/state/battery.watchdog/`
 | `warnings` | every warning raised, timestamped |
 | `status` | latest state, read by the app |
 | `sess_start`, `last` | first and most recent sample of the current drive |
-| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `low_again` (points further down before "12V battery low" pops up again, default 5; state in `low_warned`), `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
+| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `bms_diag` (0 = don't read the battery controller's diagnosis), `low_again` (points further down before "12V battery low" pops up again, default 5; state in `low_warned`), `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
 
 `pct10` and `hv10` are tenths of a percent (`725` = 72.5 %).
 

@@ -22,11 +22,21 @@ setup() {
 case "\$1" in
 check) if [ -e $T/svc_down ]; then echo "Service \$2: not found"; else echo "Service \$2: found"; fi; exit 0;;
 list)  [ -e $T/svc_down ] && exit 0; echo "17	tm_hscan_service: [\$(cat $T/iface)]"
-       [ -e $T/bcm_iface ] && echo "30	com.hkmc.micom.bcm: [\$(cat $T/bcm_iface)]"; exit 0;;
+       [ -e $T/bcm_iface ] && echo "30	com.hkmc.micom.bcm: [\$(cat $T/bcm_iface)]"
+       [ -e $T/sys_iface ] && echo "31	com.hkmc.micom.system: [\$(cat $T/sys_iface)]"; exit 0;;
 esac
+if [ "\$2" = com.hkmc.micom.system ]; then
+    echo "sys:\$3" >> $T/calls
+    case "\$3" in
+    83) echo "Result: Parcel(00000000 \$(cat $T/boot 2>/dev/null || echo 00000001)   '........')";;
+    *)  echo "Result: Parcel(00000000 00000000   '........')";;
+    esac
+    exit 0
+fi
 if [ "\$2" = com.hkmc.micom.bcm ]; then
     echo "bcm:\$3" >> $T/calls
     case "\$3" in
+    17) echo "Result: Parcel(00000000 \$(cat $T/ign 2>/dev/null || echo 00000001)   '........')";;
     50) echo "Result: Parcel(00000000 \$(cat $T/bcm_m 2>/dev/null || echo ffffffff)   '........')";;
     51) echo "Result: Parcel(00000000 \$(cat $T/bcm_st 2>/dev/null || echo ffffffff)   '........')";;
     *)  echo "Result: Parcel(00000000 00000000   '........')";;
@@ -231,6 +241,72 @@ t_LW() {
     [ "$(grep -c 'battery low' "$T/state/warnings")" = 3 ] || fail "LW: the warning list should have the 3 shown"
     grep -q 'low again, already warned at 56.0%' "$T/out" || fail "LW: the log should say why there was no pop-up"
     rm -rf "$T"; echo "  LW low warning once until it drops further or recovers: ok"
+}
+
+# I1: with the ignition known, the head unit waking itself while parked (screen on,
+# ignition off) is a "wake", not a drive; the drive starts when the car is switched on (#33)
+ign_txn() {   # T: body control's ignition and the system service's start reason, resolved by name
+    printf 'fw=%s\nsoc=137\nhv=74\nsoh=214\nsource=/system/framework/x.odex\next=1\nbcm_ign=17\nsys_bootmode=83\nbcm=2\n' "$KNOWN_FW" > "$T/state/txn"
+    echo com.hkmc.bcm.IBCMService > "$T/bcm_iface"; echo com.hkmc.micom.ISystemService > "$T/sys_iface"
+}
+t_I1() {
+    T=$(mktemp -d); setup "$T"; ign_txn; echo 00000000 > "$T/ign"; echo 000000ff > "$T/boot"
+    ( sleep 5; echo 00000001 > "$T/ign"; echo 00000001 > "$T/boot" ) &
+    run "$T" 10; wait
+    grep -q ',wake,' "$T/state/log.csv" || fail "I1: the wake-up should be logged as a wake"
+    [ "$(grep -c ',start,' "$T/state/log.csv")" = 1 ] || fail "I1: one drive, from when the ignition came on: $(grep -c ',start,' "$T/state/log.csv")"
+    [ "$(grep -n ',wake,' "$T/state/log.csv" | cut -d: -f1)" -lt "$(grep -n ',start,' "$T/state/log.csv" | cut -d: -f1)" ] || fail "I1: the wake comes before the drive"
+    grep -q 'awake with the car off (start: rtc_wakeup): 12V 83.0%, not a drive' "$T/out" || fail "I1: wake log line"
+    grep -q 'session \[.*start=normal' "$T/out" || fail "I1: the drive's start reason"
+    grep -q '^car_on_src=ignition$' "$T/state/status" || fail "I1: drives from the ignition"
+    grep -q '^wakes=1$' "$T/state/status" || fail "I1: one wake-up counted"
+    grep -q '^last_wake=[0-9]* 830 rtc_wakeup$' "$T/state/status" || fail "I1: last wake"
+    rm -rf "$T"; echo "  I1 wake-up while parked isn't a drive; the ignition starts one: ok"
+}
+# I2: the ignition's number without its interface in the service list: not called
+t_I2() {
+    T=$(mktemp -d); setup "$T"; ign_txn; rm "$T/bcm_iface" "$T/sys_iface"
+    run "$T" 3
+    grep -q '^bcm:\|^sys:' "$T/calls" && fail "I2: called body control or the system service without their interfaces"
+    grep -q ',start,' "$T/state/log.csv" || fail "I2: drives from the screen as before"
+    grep -q '^car_on_src=screen$' "$T/state/status" || fail "I2: drives from the screen"
+    rm -rf "$T"; echo "  I2 no interface: screen as before, no calls: ok"
+}
+
+# M1/M2: HV health from the battery controller's answers in MicomD's log (#31, Creta EV)
+bms_frames() {   # bms_frames <byte 31 hex> > logcat file: the 05 block, three cell blocks, a VIN answer
+    _d=""; i=1; while [ $i -le 44 ]; do
+        case $i in 25) b=03;; 26) b=d0;; 28) b=0f;; 29) b=a0;; 31) b=$1;; *) b=00;; esac; _d="$_d $b"; i=$((i + 1)); done
+    echo "12-14 10:00:01.000 D/MicomD(  210): ReceivedData len 47 m => c : ff 40 c7 80 c0 ad 00 2f 62 01 05$_d"
+    for p in 02 03 04; do
+        _c=" 00 00 00"; i=1; while [ $i -le 32 ]; do
+            b=af; [ "$p" = 02 ] && [ $i = 7 ] && b=ad; [ "$p" = 04 ] && [ $i = 11 ] && b=b0; _c="$_c $b"; i=$((i + 1)); done
+        echo "12-14 10:00:02.000 D/MicomD(  210): ReceivedData len 38 m => c : ff 40 c7 80 c0 ad 00 26 62 01 $p$_c"
+    done
+    echo "12-14 10:00:03.000 D/MicomD(  210): ReceivedData len 20 m => c : ff 40 c7 80 c0 ad 00 14 62 f1 90 4b 4d 48 58 58 54 45 53 54 56 49 4e 30 30 30 30 31"
+    echo "12-14 10:00:04.000 D/MicomD(  210): send_data: c => m : ff c7 40 80 40 ad 00 04 22 01 05 37"
+}
+t_M1() {
+    T=$(mktemp -d); setup "$T"; bms_frames 8d > "$T/logcat"          # 0x8d / 2 = 70.5 %, the car's hv
+    run "$T" 4
+    grep -q '^bms_soh10=976$' "$T/state/status" || fail "M1: SOH 97.6 from bytes 25-26"
+    grep -q '^bms_check=ok$' "$T/state/status" || fail "M1: its battery level matches the car's"
+    grep -q '^cell_min_mv=3460$' "$T/state/status" || fail "M1: lowest cell 3.46 V: $(grep cell_min "$T/state/status")"
+    grep -q '^cell_max_mv=3520$' "$T/state/status" || fail "M1: highest cell 3.52 V"
+    grep -q '^cells=96$' "$T/state/status" || fail "M1: 96 cells in three answers"
+    grep -q '^[0-9]*,976,705,8000,3460,3520,96$' "$T/state/bms.csv" || fail "M1: bms.csv line: $(cat "$T/state/bms.csv" 2>/dev/null)"
+    grep -q "HV health from the battery controller's diagnosis: 97.6%" "$T/out" || fail "M1: log line"
+    # the VIN in the same poll, as ASCII and as hex: nowhere in our files or our log
+    grep -rq 'KMHXXTESTVIN\|4b 4d 48 58\|62 f1 90\|MicomD' "$T/state" "$T/out" && fail "M1: a MicomD line or the VIN was written"
+    rm -rf "$T"; echo "  M1 HV health and cells from the battery controller's answers, nothing raw kept: ok"
+}
+t_M2() {
+    T=$(mktemp -d); setup "$T"; bms_frames 64 > "$T/logcat"          # 0x64 / 2 = 50 %: not this car's 70.5 %
+    run "$T" 4
+    grep -q '^bms_soh10=$' "$T/state/status" || fail "M2: a block whose battery level doesn't match isn't used"
+    grep -q '^bms_check=mismatch$' "$T/state/status" || fail "M2: check should say mismatch"
+    [ -s "$T/state/bms.csv" ] && fail "M2: nothing logged"
+    rm -rf "$T"; echo "  M2 diagnosis that doesn't match the car isn't used: ok"
 }
 
 # S: an old scale_x10 file (the setting is gone) doesn't change the reading: 1 raw = 1 %
@@ -589,12 +665,12 @@ t_HA6() {
 # spent in sleeps standing in for the car's screen going off and on. Output is
 # kept per case and printed in order.
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2; do
     ( "t_$c" ) > "$OUT/$c" 2>&1 &
     echo $! > "$OUT/$c.pid"
 done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6; do
+for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2; do
     wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
     cat "$OUT/$c"
 done

@@ -673,7 +673,9 @@ public class MainActivity extends Activity {
 
         int sohNow = readSoh();
         if (sohNow < 0) sohNow = sohOk(parse(soh, -1));   // fall back to the service's last value
-        showSoh(sohNow);
+        int bms10 = bmsSoh10(status);
+        if (sohNow < 0 && bms10 > 0) showSoh10(bms10);   // the battery controller's own diagnosis
+        else showSoh(sohNow);
 
         chart.setData(lastN(drives, 30), warnPct * 10, dropPct * 10);
     }
@@ -797,6 +799,20 @@ public class MainActivity extends Activity {
      *  some cars send 0 (seen on a 2022 EV6 kept plugged in at a 60 % limit, #31): that's no reading, not 0 %. */
     static int sohOk(int v) { return v > 0 && v <= 100 ? v : -1; }
 
+    /** HV health x10 from the battery controller's diagnosis (the service checked it against the car's battery level), or -1. */
+    static int bmsSoh10(String status) {
+        int v = parse(kv(status, "bms_soh10"), -1);
+        return "ok".equals(kv(status, "bms_check")) && v >= 500 && v <= 1000 ? v : -1;
+    }
+
+    void showSoh10(int v10) {
+        int v = v10 / 10;
+        String t = fmt10(v10) + "%";
+        if (v >= 90)      tSoh.set(t, "Good (battery diagnosis)", pal.green, false);
+        else if (v >= 75) tSoh.set(t, "Fair (battery diagnosis)", pal.amber, true);
+        else              tSoh.set(t, "Low (battery diagnosis)", pal.red, true);
+    }
+
     void showSoh(int v) {
         if (v < 0)        tSoh.set("--", "Not available", pal.text, false);
         else if (v >= 90) tSoh.set(v + "%", "Good", pal.green, false);
@@ -852,9 +868,16 @@ public class MainActivity extends Activity {
      * answers nothing, as the car's own telematics service does (a Creta EV answers 0 from
      * getBatSoc every time). Looked up by name only, like the extras.
      */
-    static final String[][] BCM_EXTRAS = { { "bcm_soc_m", "getBatSoc_M" }, { "bcm_soc_status", "getSocStatus" } };
+    static final String[][] BCM_EXTRAS = { { "bcm_soc_m", "getBatSoc_M" }, { "bcm_soc_status", "getSocStatus" },
+            { "bcm_ign", "getIGNStatus" } };
     static final String BCM_STUB = "Lcom/hkmc/bcm/IBCMService$Stub;";
     static final byte[] BCM_NEEDLE = "com/hkmc/bcm/IBCMService$Stub;".getBytes();
+    /** Why the head unit started (MICOM's boot mode), on com.hkmc.micom.system: logged with each drive. */
+    static final String[][] SYS_EXTRAS = { { "sys_bootmode", "getMicomBootMode" } };
+    static final String SYS_STUB = "Lcom/hkmc/micom/ISystemService$Stub;";
+    static final byte[] SYS_NEEDLE = "com/hkmc/micom/ISystemService$Stub;".getBytes();
+    /** Bumped when BCM_EXTRAS / SYS_EXTRAS gain a getter: a saved lookup without it is redone once. */
+    static final String BCM_LOOKUP = "2";
 
     void startVerification() {
         new Thread(new Runnable() { public void run() {
@@ -882,8 +905,9 @@ public class MainActivity extends Activity {
             if ("manual-override".equals(verifySource)) return "override";
             for (String[] x : EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
             for (String[] x : BCM_EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
-            // saved by a version that didn't look up body control's 12V getters: once
-            if (kv(saved, "bcm").length() == 0 && kv(saved, "ext").length() > 0) {
+            for (String[] x : SYS_EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
+            // saved by a version that didn't look up all of body control's getters: once
+            if (!BCM_LOOKUP.equals(kv(saved, "bcm")) && kv(saved, "ext").length() > 0) {
                 StringBuilder lg = new StringBuilder();
                 resolveBcm(lg);
                 writeStateFile("resolve_bcm.log", lg.toString());
@@ -995,7 +1019,15 @@ public class MainActivity extends Activity {
                 if (m.isEmpty()) continue;
                 for (String[] x : BCM_EXTRAS) { Integer n = m.get(x[1]); if (n != null && n > 0) txExtra.put(x[0], n); }
                 lg.append("body control: ").append(f).append(": getBatSoc_M=").append(m.get("getBatSoc_M"))
-                    .append(" getSocStatus=").append(m.get("getSocStatus")).append("\n");
+                    .append(" getSocStatus=").append(m.get("getSocStatus")).append(" getIGNStatus=").append(m.get("getIGNStatus")).append("\n");
+                // the MICOM system service's interface sits in the same framework file
+                try {
+                    Map<String, Integer> sm;
+                    try { sm = TxnResolver.fileContains(f, SYS_NEEDLE) ? TxnResolver.transactions(f, SYS_STUB) : null; }
+                    catch (java.io.IOException e) { File c = viaRoot(f); sm = c != null && TxnResolver.fileContains(c, SYS_NEEDLE) ? TxnResolver.transactions(c, SYS_STUB) : null; if (c != null) c.delete(); }
+                    if (sm != null) for (String[] x : SYS_EXTRAS) { Integer n = sm.get(x[1]); if (n != null && n > 0) txExtra.put(x[0], n); }
+                    lg.append("system: getMicomBootMode=").append(sm == null ? null : sm.get("getMicomBootMode")).append("\n");
+                } catch (Throwable t) { lg.append("system: ").append(t).append("\n"); }
                 return;
             } catch (Throwable t) {
                 lg.append("  ").append(f).append(": ").append(t).append("\n");
@@ -1060,7 +1092,11 @@ public class MainActivity extends Activity {
                 Integer n = txExtra.get(x[0]);
                 t.append(x[0]).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
             }
-            t.append("bcm=1\n");
+            for (String[] x : SYS_EXTRAS) {
+                Integer n = txExtra.get(x[0]);
+                t.append(x[0]).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
+            }
+            t.append("bcm=").append(BCM_LOOKUP).append('\n');
         }
         t.append("source=").append(source).append('\n');
         runRoot("mkdir -p " + STATE);
@@ -1166,6 +1202,16 @@ public class MainActivity extends Activity {
             .append("  (sensor raw ").append(kv(st12, "raw")).append(", body control ").append(kv(st12, "bcm_soc_m"))
             .append(", body bus ").append(kv(st12, "bcm_soc_status")).append(")")
             .append(notReported(st12) ? "  this car doesn't report the 12V level" : "").append("\n");
+        String lw = kv(st12, "last_wake");
+        d.append("drives from: ").append(kv(st12, "car_on_src").length() > 0 ? kv(st12, "car_on_src") : "screen")
+            .append("  last start reason: ").append(kv(st12, "boot_mode").length() > 0 ? kv(st12, "boot_mode") : "unknown")
+            .append("  wake-ups with the car off since the monitor started: ").append(kv(st12, "wakes").length() > 0 ? kv(st12, "wakes") : "0")
+            .append(lw.length() > 0 ? " (last: " + lw + ")" : "").append("\n");
+        int cmin = parse(kv(st12, "cell_min_mv"), -1), cmax = parse(kv(st12, "cell_max_mv"), -1);
+        d.append("battery diagnosis: ").append(kv(st12, "bms_check").length() > 0 ? kv(st12, "bms_check") : "not seen")
+            .append(bmsSoh10(st12) > 0 ? "  HV health " + fmt10(bmsSoh10(st12)) + "%" : "")
+            .append(cmin > 0 && cmax > 0 ? "  cells " + kv(st12, "cells") + ": " + cmin + "-" + cmax + " mV (gap " + (cmax - cmin) + " mV)" : "")
+            .append("\n");
         d.append("file writes: ").append(lastWriteMethod.length() > 0 ? lastWriteMethod : "(none yet)").append("\n");
         String txnNow = runRoot("cat " + STATE + "/txn 2>/dev/null").trim();
         d.append("saved numbers (txn) for the monitor: ").append(txnNow.length() > 0 ? txnNow.replace("\n", " ") : "none")
@@ -1283,7 +1329,7 @@ public class MainActivity extends Activity {
     // ---- export to USB ---------------------------------------------------------
     static final String[] USB_ROOTS = { "/storage/usb0", "/storage/usb1", "/storage/usb2",
             "/mnt/media_rw/usb0", "/mnt/media_rw/usb1" };
-    static final String[] STATE_FILES = { "log.csv", "log.old.csv", "sessions", "warnings", "dips", "status", "txn",
+    static final String[] STATE_FILES = { "log.csv", "log.old.csv", "bms.csv", "sessions", "warnings", "dips", "status", "txn",
             "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start" };
 
     void exportToUsb() {
@@ -1477,6 +1523,7 @@ public class MainActivity extends Activity {
         String status = runRoot("cat " + STATE + "/status 2>/dev/null");
         int soh = readSoh();
         if (soh < 0) soh = sohOk(parse(kv(status, "soh_raw"), -1));
+        if (soh < 0 && bmsSoh10(status) > 0) soh = (bmsSoh10(status) + 5) / 10;
         return Report.build(loadDrives(status), runRoot("cat " + STATE + "/warnings 2>/dev/null"), warnPct, dropPct,
                 parse(kv(status, "pct10"), -1), parseL(kv(status, "updated"), 0), soh,
                 fw.length() > 0 ? fw : "?", appVersion(), System.currentTimeMillis() / 1000, java.util.TimeZone.getDefault());

@@ -65,6 +65,8 @@ def load_rows(folder):
                         continue
                     if t <= 0 or p10 <= 0:   # 0: no reading (older versions logged it as 0%)
                         continue
+                    if ev == "wake":   # the head unit awake with the car off: not part of a drive
+                        continue
                     hv = int(r[5]) / 10 if len(r) > 5 and r[5].strip().lstrip("-").isdigit() and int(r[5]) > 0 else None
                     tc = int(r[6]) if len(r) > 6 and r[6].strip().lstrip("-").isdigit() else None
                     rows.append((t, ev, p10 / 10, hv, tc))
@@ -220,7 +222,7 @@ def assess(drives, parks):
 
 
 # ---------------------------------------------------------------- sharing
-SHARE_FILES = ("log.old.csv", "log.csv", "sessions", "warnings", "interval_s", "warn_pct", "drop_pct")
+SHARE_FILES = ("log.old.csv", "log.csv", "bms.csv", "sessions", "warnings", "interval_s", "warn_pct", "drop_pct")
 
 
 def _shift_line(line, shift, sep):
@@ -250,7 +252,7 @@ def make_share(folder, out, weeks=None):
             if not os.path.exists(p):
                 continue
             lines = open(p, encoding="utf-8", errors="replace").read().splitlines()
-            if name in ("log.csv", "log.old.csv"):
+            if name in ("log.csv", "log.old.csv", "bms.csv"):
                 lines = [_shift_line(l, shift, ",") for l in lines]
                 n += len(lines)
             elif name in ("sessions", "warnings"):

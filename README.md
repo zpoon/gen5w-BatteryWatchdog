@@ -42,8 +42,15 @@ helps just as much.
     battery tested. A failing 12V has shown up exactly like this: deep drops
     while parked, each looking fine again after the next drive, in the weeks
     before it died.
-- **Parked drain:** how long the car sat before this drive, how much the 12V
+- **Parked change:** how long the car sat before this drive, how much the 12V
   changed in that time, and the rate per day.
+- **Drives are the car switched on**, not the screen: the head unit wakes
+  itself every half hour for a while after you park, and those wake-ups are
+  kept as parked readings, with the reason the head unit started.
+- **HV battery health from the battery's own diagnosis** on cars whose usual
+  reading stays at 0 (seen on a Creta EV and a 2022 EV6), plus the lowest and
+  highest cell voltage, read from the car's own 5-minute battery check. Nothing
+  is sent to the car.
 - **Context:** main battery charge and outside temperature, since cold weather
   lowers 12V readings.
 - **HV battery health (SOH)** in a color-coded box (display only).
