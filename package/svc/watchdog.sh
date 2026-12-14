@@ -577,7 +577,7 @@ write_status() {   # state
         echo "bcm_soc_status=$X_BCM_ST"
         echo "soh_raw=$SOH_RAW"
         echo "display=$DISP"
-        echo "car_on_src=$( [ -n "$HMGAPI" ] && echo hmgapi || { [ -n "$TX_BCM_IGN" ] && echo ignition || echo screen; } )"
+        if [ -n "$HMGAPI" ]; then echo "car_on_src=hmgapi"; elif [ -n "$TX_BCM_IGN" ]; then echo "car_on_src=ignition"; else echo "car_on_src=screen"; fi
         echo "boot_mode=$BOOT_MODE"
         echo "bms_soh10=$BMS_SOH10"
         echo "bms_t=$BMS_T"

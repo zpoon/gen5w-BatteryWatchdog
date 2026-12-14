@@ -67,6 +67,7 @@ EOT
     echo 428d0000 > "$T/hvval"
     echo "mWakefulness=Awake" > "$T/disp"
     echo "$KNOWN_FW" > "$T/fw"; echo "$IFACE" > "$T/iface"
+    echo 0 > "$T/state/bms_diag"   # no background MicomD reader unless a case wants one (M1, M2)
     : > "$T/calls"
 }
 run() {   # run <dir> <loops>
@@ -287,7 +288,7 @@ bms_frames() {   # bms_frames <byte 31 hex> > logcat file: the 05 block, three c
     echo "12-14 10:00:04.000 D/MicomD(  210): send_data: c => m : ff c7 40 80 40 ad 00 04 22 01 05 37"
 }
 t_M1() {
-    T=$(mktemp -d); setup "$T"; bms_frames 8d > "$T/logcat"          # 0x8d / 2 = 70.5 %, the car's hv
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/bms_diag"; bms_frames 8d > "$T/logcat"          # 0x8d / 2 = 70.5 %, the car's hv
     run "$T" 4
     grep -q '^bms_soh10=976$' "$T/state/status" || fail "M1: SOH 97.6 from bytes 25-26"
     grep -q '^bms_check=ok$' "$T/state/status" || fail "M1: its battery level matches the car's"
@@ -301,7 +302,7 @@ t_M1() {
     rm -rf "$T"; echo "  M1 HV health and cells from the battery controller's answers, nothing raw kept: ok"
 }
 t_M2() {
-    T=$(mktemp -d); setup "$T"; bms_frames 64 > "$T/logcat"          # 0x64 / 2 = 50 %: not this car's 70.5 %
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/bms_diag"; bms_frames 64 > "$T/logcat"          # 0x64 / 2 = 50 %: not this car's 70.5 %
     run "$T" 4
     grep -q '^bms_soh10=$' "$T/state/status" || fail "M2: a block whose battery level doesn't match isn't used"
     grep -q '^bms_check=mismatch$' "$T/state/status" || fail "M2: check should say mismatch"
@@ -661,18 +662,27 @@ t_HA6() {
     rm -rf "$T"; echo "  HA6 settings from HMG-API: ok"
 }
 
-# Run every case at once: each has its own temp dir, and most of their time is
-# spent in sleeps standing in for the car's screen going off and on. Output is
-# kept per case and printed in order.
+# Run the cases side by side, at most $JOBS at a time (BWD_TEST_JOBS, default 12): each has
+# its own temp dir, and most of their time is spent in sleeps standing in for the car's
+# screen going off and on, but too many at once on a small machine (CI runs three shells
+# together) makes the service miss those short gaps. Output is kept per case and printed
+# in order.
+JOBS=${BWD_TEST_JOBS:-12}
+CASES="A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2"
 OUT=$(mktemp -d)
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2; do
-    ( "t_$c" ) > "$OUT/$c" 2>&1 &
-    echo $! > "$OUT/$c.pid"
-done
 FAILED=""
-for c in A A2 B C D E F N O Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2; do
-    wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
-    cat "$OUT/$c"
+set -- $CASES
+while [ $# -gt 0 ]; do
+    batch=""; n=0
+    while [ $# -gt 0 ] && [ $n -lt "$JOBS" ]; do
+        c=$1; shift; n=$((n + 1)); batch="$batch $c"
+        ( "t_$c" ) > "$OUT/$c" 2>&1 &
+        echo $! > "$OUT/$c.pid"
+    done
+    for c in $batch; do
+        wait "$(cat "$OUT/$c.pid")" || FAILED="$FAILED $c"
+        cat "$OUT/$c"
+    done
 done
 rm -rf "$OUT"
 [ -z "$FAILED" ] || { echo "FAILED ($SH):$FAILED"; exit 1; }
