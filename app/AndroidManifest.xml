@@ -7,6 +7,9 @@
   <!-- HMG-API mode writes to the USB drive as this app, not as root: on these head units
        this permission gives the app the media_rw group (platform.xml), which USB writes need -->
   <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+  <!-- This head unit's activity manager checks GET_TASKS inside Activity.finish(): without it,
+       Back on the main screen can crash (issue #37; HMG-API declares it for the same reason). -->
+  <uses-permission android:name="android.permission.GET_TASKS" />
   <application
       android:label="Battery Watchdog"
       android:icon="@drawable/ic_launcher"
