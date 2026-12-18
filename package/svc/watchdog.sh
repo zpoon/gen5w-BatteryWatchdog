@@ -189,19 +189,24 @@ screen_state() {
 # 22 01 05) and the cell voltages (22 01 02/03/04) about every 5 minutes, through the
 # MICOM, and MicomD logs the answers:
 #   ... m => c : ff 40 c7 80 c0 ad 00 2f 62 01 05 ff fb 74 0f ...
-# Counting from the byte after "62 01 05" (1 = the first): bytes 25-26 big-endian are
-# SOH x10 (the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level, bytes
-# 28-29 the energy left in 2 Wh steps. In 22 01 02/03/04 the cells start at byte 4, one
-# byte each in 0.02 V steps (32 per answer). Found by a Creta EV owner; credit to
-# go-micomd's EV6 notes for the MICOM diagnosis relay.
+# Counting from the byte after "62 01 05" (1 = the first), two layouts are read:
+#   a: bytes 25-26 big-endian SOH x10 (the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's
+#      battery level, bytes 28-29 the energy left in 2 Wh steps;
+#   b: the same one byte further on (26-27, 32, 29-30): a Creta EV's answers (#36: 39 of 39
+#      real answers over four days fit b and none fit a; its SOH matched a service report).
+#      Its energy bytes are taken to shift with the rest: TO CHECK.
+# Each layout's battery level is checked against the car's (below); the one that matches is
+# used, and an answer where both match with different SOH is skipped.
+# In 22 01 02/03/04 the cells start at byte 4, one byte each in 0.02 V steps (32 per
+# answer). Credit to go-micomd's EV6 notes for the MICOM diagnosis relay.
 # Read-only: nothing is sent to the car. bms_watch only reads MicomD's log, and keeps
 # numbers only: the same poll also reads the VIN (62 f1 90), so no MicomD line is ever
 # written anywhere, not to our log, the state files or the export. The main loop takes a
 # value only if its battery level matches the car's own reading (hv10) within 2 points,
 # which also catches a car whose answer has another layout.
-BMS_SEEN=$STATE/bms_seen      # bms_watch -> main loop: "<time> <soh10> <dsoc10> <energy_wh>"
+BMS_SEEN=$STATE/bms_seen      # bms_watch -> main loop: "<time> <soh10> <dsoc10> <energy_wh>" for layout a, then b ("-" where not valid)
 BMS_CELLS=$STATE/bms_cells    # "<time> <lowest mV> <highest mV> <cells>"
-BMS_SOH10=""; BMS_T=0; BMS_CHECK=""; BMS_SEEN_T=0; BMS_LOGGED_T=0; BMS_ROW=""
+BMS_SOH10=""; BMS_T=0; BMS_CHECK=""; BMS_SEEN_T=0; BMS_LOGGED_T=0; BMS_ROW=""; BMS_LAYOUT=""
 CELL_MIN=""; CELL_MAX=""; CELL_N=""
 
 # bms_byte <n> <bytes...>: the n-th byte (1 = first) as a number, or nothing
@@ -223,13 +228,21 @@ bms_line() {   # one MicomD line: numbers to $BMS_SEEN / $BMS_CELLS, the line it
     [ $# -ge 3 ] || return 0
     _pid=$3; shift 3
     if [ "$_pid" = 05 ]; then
-        _a=$(bms_byte 25 "$@"); _b=$(bms_byte 26 "$@"); _d=$(bms_byte 31 "$@")
-        _e1=$(bms_byte 28 "$@"); _e2=$(bms_byte 29 "$@")
-        [ -n "$_a" ] && [ -n "$_b" ] && [ -n "$_d" ] || return 0
-        _soh=$(( _a * 256 + _b )); _dsoc=$(( _d * 5 ))
-        [ "$_soh" -ge 500 ] && [ "$_soh" -le 1000 ] && [ "$_dsoc" -le 1000 ] || return 0
-        _e=""; [ -n "$_e1" ] && [ -n "$_e2" ] && _e=$(( (_e1 * 256 + _e2) * 2 ))
-        put "$BMS_SEEN" "$(now) $_soh $_dsoc $_e"
+        _out=""; _any=""
+        for _o in 0 1; do   # layout a, then b (one byte further on)
+            _a=$(bms_byte $((25 + _o)) "$@"); _b=$(bms_byte $((26 + _o)) "$@"); _d=$(bms_byte $((31 + _o)) "$@")
+            _e1=$(bms_byte $((28 + _o)) "$@"); _e2=$(bms_byte $((29 + _o)) "$@")
+            _soh=-; _dsoc=-; _e=-
+            if [ -n "$_a" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
+                _s=$(( _a * 256 + _b )); _p=$(( _d * 5 ))
+                if [ "$_s" -ge 500 ] && [ "$_s" -le 1000 ] && [ "$_p" -le 1000 ]; then
+                    _soh=$_s; _dsoc=$_p; _any=1
+                    [ -n "$_e1" ] && [ -n "$_e2" ] && _e=$(( (_e1 * 256 + _e2) * 2 ))
+                fi
+            fi
+            _out="$_out $_soh $_dsoc $_e"
+        done
+        [ -n "$_any" ] && put "$BMS_SEEN" "$(now)$_out"
         return 0
     fi
     # cells: bytes 4-35, 0.02 V each; 125-215 (2.5-4.3 V) counts as a cell
@@ -276,18 +289,37 @@ bms_start() {
 }
 
 # main loop: take what bms_watch saw, if its battery level matches the car's (hv10)
+# bms_fits <dsoc10>: a layout's battery level within 2 points of the car's (hv10)
+bms_fits() {
+    case "$1" in ''|-) return 1;; esac
+    [ -n "$HV10" ] && [ $(($1 - HV10)) -le 20 ] && [ $((HV10 - $1)) -le 20 ]
+}
+
 bms_take() {
     if [ -r "$BMS_SEEN" ]; then
-        read -r _t _soh _dsoc _e < "$BMS_SEEN" 2>/dev/null
-        if [ -n "$_t" ] && [ "$_t" != "$BMS_SEEN_T" ]; then
+        read -r _t _sa _da _ea _sb _db _eb < "$BMS_SEEN" 2>/dev/null
+        if [ -n "$_t" ] && [ "$_t" != "$BMS_SEEN_T" ] && [ -n "$HV10" ]; then
             BMS_SEEN_T=$_t
-            if [ -n "$HV10" ] && [ $((_dsoc - HV10)) -le 20 ] && [ $((HV10 - _dsoc)) -le 20 ]; then
-                [ "$BMS_CHECK" = ok ] || log "HV health from the battery controller's diagnosis: $(fmt10 "$_soh")% (its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%)"
-                BMS_SOH10=$_soh; BMS_T=$_t; BMS_CHECK=ok; BMS_ROW="$_t,$_soh,$_dsoc,$_e"
-            elif [ -n "$HV10" ]; then
-                [ "$BMS_CHECK" = mismatch ] || log "the battery controller's diagnosis doesn't match this car: its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%; not used"
-                BMS_CHECK=mismatch
+            _lay=""
+            if bms_fits "$_da"; then _lay=a; fi
+            if bms_fits "$_db"; then
+                if [ -z "$_lay" ]; then _lay=b
+                elif [ "$_sa" != "$_sb" ]; then _lay=both; fi   # both fit and disagree: can't tell
             fi
+            case "$_lay" in
+                a|b)
+                    if [ "$_lay" = a ]; then _soh=$_sa; _dsoc=$_da; _e=$_ea; else _soh=$_sb; _dsoc=$_db; _e=$_eb; fi
+                    [ "$_e" = - ] && _e=""
+                    { [ "$BMS_CHECK" = ok ] && [ "$BMS_LAYOUT" = "$_lay" ]; } || log "HV health from the battery controller's diagnosis: $(fmt10 "$_soh")% (layout $_lay, its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%)"
+                    BMS_SOH10=$_soh; BMS_T=$_t; BMS_CHECK=ok; BMS_LAYOUT=$_lay; BMS_ROW="$_t,$_soh,$_dsoc,$_e" ;;
+                both)
+                    [ "$BMS_CHECK" = ambiguous ] || log "the battery controller's diagnosis fits both layouts with different health ($(fmt10 "$_sa")% / $(fmt10 "$_sb")%), not used"
+                    BMS_CHECK=ambiguous ;;
+                *)
+                    _shown=$_da; [ "$_shown" = - ] && _shown=$_db
+                    [ "$BMS_CHECK" = mismatch ] || log "the battery controller's diagnosis doesn't match this car: its battery level $(fmt10 "$_shown")%, the car's $(fmt10 "$HV10")%; not used"
+                    BMS_CHECK=mismatch ;;
+            esac
         fi
     fi
     _ct=0
@@ -623,6 +655,7 @@ write_status() {   # state
         echo "bms_soh10=$BMS_SOH10"
         echo "bms_t=$BMS_T"
         echo "bms_check=$BMS_CHECK"
+        echo "bms_layout=$BMS_LAYOUT"
         echo "cell_min_mv=$CELL_MIN"
         echo "cell_max_mv=$CELL_MAX"
         echo "cells=$CELL_N"
