@@ -310,10 +310,10 @@ bms_take() {
                 a|b)
                     if [ "$_lay" = a ]; then _soh=$_sa; _dsoc=$_da; _e=$_ea; else _soh=$_sb; _dsoc=$_db; _e=$_eb; fi
                     [ "$_e" = - ] && _e=""
-                    { [ "$BMS_CHECK" = ok ] && [ "$BMS_LAYOUT" = "$_lay" ]; } || log "HV health from the battery controller's diagnosis: $(fmt10 "$_soh")% (layout $_lay; its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%)"
+                    { [ "$BMS_CHECK" = ok ] && [ "$BMS_LAYOUT" = "$_lay" ]; } || log "HV health from the battery controller's diagnosis: $(fmt10 "$_soh")% (layout $_lay, its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%)"
                     BMS_SOH10=$_soh; BMS_T=$_t; BMS_CHECK=ok; BMS_LAYOUT=$_lay; BMS_ROW="$_t,$_soh,$_dsoc,$_e" ;;
                 both)
-                    [ "$BMS_CHECK" = ambiguous ] || log "the battery controller's diagnosis fits both layouts with different health ($(fmt10 "$_sa")% / $(fmt10 "$_sb")%); not used"
+                    [ "$BMS_CHECK" = ambiguous ] || log "the battery controller's diagnosis fits both layouts with different health ($(fmt10 "$_sa")% / $(fmt10 "$_sb")%), not used"
                     BMS_CHECK=ambiguous ;;
                 *)
                     _shown=$_da; [ "$_shown" = - ] && _shown=$_db

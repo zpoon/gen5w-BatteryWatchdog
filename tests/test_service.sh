@@ -345,7 +345,7 @@ t_M3() {   # a Creta EV's layout (#36): everything one byte further on
     grep -q '^bms_check=ok$' "$T/state/status" || fail "M3: its battery level (byte 32) matches the car's"
     grep -q '^bms_layout=b$' "$T/state/status" || fail "M3: layout b"
     grep -q '^[0-9]*,968,705,8000,' "$T/state/bms.csv" || fail "M3: bms.csv line: $(cat "$T/state/bms.csv" 2>/dev/null)"
-    grep -q "HV health from the battery controller's diagnosis: 96.8% (layout b" "$T/out" || fail "M3: log line"
+    grep -q "HV health from the battery controller's diagnosis: 96.8% (layout b," "$T/out" || fail "M3: log line"
     rm -rf "$T"; echo "  M3 the shifted (Creta) layout is read: ok"
 }
 t_M4() {   # both layouts fit the car's battery level, with different health: neither is used
