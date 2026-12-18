@@ -299,9 +299,12 @@ t_I2() {
 }
 
 # M1/M2: HV health from the battery controller's answers in MicomD's log (#31, Creta EV)
-bms_frames() {   # bms_frames <byte 31 hex> > logcat file: the 05 block, three cell blocks, a VIN answer
+bms_frames() {   # bms_frames <byte 31 hex> > logcat file: the 05 block (layout a), three cell blocks, a VIN answer
+    bms_frames_at "25=03 26=d0 28=0f 29=a0 31=$1"
+}
+bms_frames_at() {   # bms_frames_at "<pos>=<hex> ..." > logcat file: a 05 block with those bytes (others 00), the rest as above
     _d=""; i=1; while [ $i -le 44 ]; do
-        case $i in 25) b=03;; 26) b=d0;; 28) b=0f;; 29) b=a0;; 31) b=$1;; *) b=00;; esac; _d="$_d $b"; i=$((i + 1)); done
+        b=00; for _pv in $1; do [ "${_pv%%=*}" = "$i" ] && b=${_pv#*=}; done; _d="$_d $b"; i=$((i + 1)); done
     echo "12-14 10:00:01.000 D/MicomD(  210): ReceivedData len 47 m => c : ff 40 c7 80 c0 ad 00 2f 62 01 05$_d"
     for p in 02 03 04; do
         _c=" 00 00 00"; i=1; while [ $i -le 32 ]; do
@@ -316,6 +319,7 @@ t_M1() {
     run "$T" 4
     grep -q '^bms_soh10=976$' "$T/state/status" || fail "M1: SOH 97.6 from bytes 25-26"
     grep -q '^bms_check=ok$' "$T/state/status" || fail "M1: its battery level matches the car's"
+    grep -q '^bms_layout=a$' "$T/state/status" || fail "M1: layout a"
     grep -q '^cell_min_mv=3460$' "$T/state/status" || fail "M1: lowest cell 3.46 V: $(grep cell_min "$T/state/status")"
     grep -q '^cell_max_mv=3520$' "$T/state/status" || fail "M1: highest cell 3.52 V"
     grep -q '^cells=96$' "$T/state/status" || fail "M1: 96 cells in three answers"
@@ -332,6 +336,25 @@ t_M2() {
     grep -q '^bms_check=mismatch$' "$T/state/status" || fail "M2: check should say mismatch"
     [ -s "$T/state/bms.csv" ] && fail "M2: nothing logged"
     rm -rf "$T"; echo "  M2 diagnosis that doesn't match the car isn't used: ok"
+}
+
+t_M3() {   # a Creta EV's layout (#36): everything one byte further on
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/bms_diag"; bms_frames_at "26=03 27=c8 29=0f 30=a0 32=8d" > "$T/logcat"
+    run "$T" 4
+    grep -q '^bms_soh10=968$' "$T/state/status" || fail "M3: SOH 96.8 from bytes 26-27: $(grep bms_ "$T/state/status")"
+    grep -q '^bms_check=ok$' "$T/state/status" || fail "M3: its battery level (byte 32) matches the car's"
+    grep -q '^bms_layout=b$' "$T/state/status" || fail "M3: layout b"
+    grep -q '^[0-9]*,968,705,8000,' "$T/state/bms.csv" || fail "M3: bms.csv line: $(cat "$T/state/bms.csv" 2>/dev/null)"
+    grep -q "HV health from the battery controller's diagnosis: 96.8% (layout b" "$T/out" || fail "M3: log line"
+    rm -rf "$T"; echo "  M3 the shifted (Creta) layout is read: ok"
+}
+t_M4() {   # both layouts fit the car's battery level, with different health: neither is used
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/bms_diag"; bms_frames_at "25=03 26=03 27=c0 31=8d 32=8c" > "$T/logcat"
+    run "$T" 4
+    grep -q '^bms_soh10=$' "$T/state/status" || fail "M4: an answer that fits both layouts isn't used"
+    grep -q '^bms_check=ambiguous$' "$T/state/status" || fail "M4: check should say ambiguous: $(grep bms_check "$T/state/status")"
+    [ -s "$T/state/bms.csv" ] && fail "M4: nothing logged"
+    rm -rf "$T"; echo "  M4 an answer that fits both layouts with different health isn't used: ok"
 }
 
 # S: an old scale_x10 file (the setting is gone) doesn't change the reading: 1 raw = 1 %
@@ -706,7 +729,7 @@ t_O2() {
     rm -rf "$T"; echo "  O2 a second copy takes over, the first stops: ok"
 }
 
-CASES="A A2 B C D E F N O O2 Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2"
+CASES="A A2 B C D E F N O O2 Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 M3 M4"
 OUT=$(mktemp -d)
 FAILED=""
 set -- $CASES
