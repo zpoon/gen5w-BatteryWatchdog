@@ -186,6 +186,19 @@ between drives (QuickBoot), so one service process sees many drives.
   whether the previous drive of 20 min or more ended lower than it started.
   Warnings go to the factory toast (`com.hkmc.intent.action.TOAST`) and to
   `warnings`.
+- **Not charging while on** (`live_check`): 8 points (`live_drop`) down from the
+  highest level of the last 30 minutes (`live_min`) warns during the drive, and again
+  every 15 points further. From one car's log (ICCU failed 2026-11-23: 91 to 70 % in 31
+  minutes; its other 100 stretches awake never reached 8). One step of 8 points or more is
+  taken as the sensor correcting itself. From 3 points down it samples every `early_s`.
+  Under HMG-API the car is known to be READY; with only the ignition it may be in
+  accessory mode, and the text says so. `rundown` (`when lowest last-said times`) drives
+  the follow-up (`rundown_note`): the same car's 12V died a month after the repair with
+  normal readings until the evening before.
+- **Relearning** (`miss_tick`): no 12V level for 10 minutes with the car on, on a car that
+  had one (`ever12v`, or a drive history): state `relearning`, since `gone`. When the level
+  is back (`relearned`) the previous drive is dropped and falls while parked don't warn for
+  a day. `replaced` is the app's **12V battery replaced** button.
 - While the display is on it samples every `interval_s` (300 s), and every
   `early_s` (60 s) during the first `early_min` (15) minutes of a drive, so the
   analysis can measure how quickly the 12V recovers (charge acceptance). That
@@ -250,7 +263,7 @@ State and settings: `/data/nemesis/state/battery.watchdog/`
 | `warnings` | every warning raised, timestamped |
 | `status` | latest state, read by the app |
 | `sess_start`, `last` | first and most recent sample of the current drive |
-| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `bms_diag` (0 = don't read the battery controller's diagnosis), `low_again` (points further down before "12V battery low" pops up again, default 5; state in `low_warned`), `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
+| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `live_drop`, `live_min`, `bms_diag` (0 = don't read the battery controller's diagnosis), `low_again` (points further down before "12V battery low" pops up again, default 5; state in `low_warned`), `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
 
 `pct10` and `hv10` are tenths of a percent (`725` = 72.5 %).
 

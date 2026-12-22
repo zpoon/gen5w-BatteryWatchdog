@@ -706,7 +706,122 @@ t_O2() {
     rm -rf "$T"; echo "  O2 a second copy takes over, the first stops: ok"
 }
 
-CASES="A A2 B C D E F N O O2 Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2"
+# L1: the 12V falls while the car is on (READY known): warned at once, once, and it says
+# ICCU; then the car charges again and the follow-up asks for a battery test, once
+t_L1() {
+    T=$(mktemp -d); hm_setup "$T"; echo 91 > "$T/hm/battery12v.soc"
+    ( for v in 89 87 85 84 83 82 80 79; do sleep 2; echo $v > "$T/hm/battery12v.soc"; done ) &
+    BWD_TEST_INTERVAL=1 hm_run "$T" 26; wait
+    [ "$(grep -c "isn't being charged" "$T/toasts")" -eq 1 ] || fail "L1: expected one warning: $(cat "$T/toasts" 2>/dev/null)"
+    grep -q "12V isn't being charged: 91.0% -> 83.0% in 1 min. The ICCU may have failed: park somewhere safe" "$T/toasts" || fail "L1: wrong text: $(cat "$T/toasts")"
+    grep -q "^warn=12V isn't being charged" "$T/state/status" || fail "L1: the app should show it"
+    read -r a b c d < "$T/state/rundown"; [ "$b $c $d" = "790 0 0" ] || fail "L1: rundown should keep the lowest level: $b $c $d"
+    # ten days later, charging again
+    n=$(date +%s); echo "$((n - 864000)) 700 0 0" > "$T/state/rundown"; echo "$((n - 90000)) 930" > "$T/state/last"; echo "$((n - 91000)) 930" > "$T/state/sess_start"
+    echo 93 > "$T/hm/battery12v.soc"; : > "$T/toasts"; hm_run "$T" 3
+    grep -q "12V stopped charging 10 days ago (fell to 70.0%). That can damage the battery: have it tested, even if it reads fine now$" "$T/toasts" || fail "L1: expected the follow-up: $(cat "$T/toasts")"
+    : > "$T/toasts"; hm_run "$T" 3; [ -s "$T/toasts" ] && fail "L1: the follow-up again right away: $(cat "$T/toasts")"
+    echo "$((n - 2000000)) 700 $((n - 1300000)) 1" > "$T/state/rundown"; hm_run "$T" 3
+    grep -q "stopped charging 23 days ago" "$T/toasts" || fail "L1: expected it once more after two weeks"
+    : > "$T/toasts"; echo "$((n - 864000)) 700 0 0" > "$T/state/rundown"; echo "$((n - 100))" > "$T/state/replaced"; hm_run "$T" 3
+    [ -s "$T/toasts" ] && fail "L1: a replaced battery needs no follow-up: $(cat "$T/toasts")"
+    [ -e "$T/state/rundown" ] && fail "L1: rundown should be gone after a replacement"
+    rm -rf "$T"; echo "  L1 not charging while on, and the follow-up: ok"
+}
+
+# L2: no false alarm: the sensor jumping once, a slow fall, and the ignition only (accessory
+# mode possible) says so
+t_L2() {
+    T=$(mktemp -d); hm_setup "$T"; echo 91 > "$T/hm/battery12v.soc"
+    ( sleep 3; echo 81 > "$T/hm/battery12v.soc"; for v in 80 79 78 77; do sleep 2; echo $v > "$T/hm/battery12v.soc"; done ) &
+    BWD_TEST_INTERVAL=1 hm_run "$T" 16; wait
+    grep -q "being charged" "$T/toasts" 2>/dev/null && fail "L2: warned about one jump: $(cat "$T/toasts")"
+    grep -q 'jumped 91.0% -> 81.0%' "$T/out" || fail "L2: should log the jump"
+    rm -rf "$T"
+    T=$(mktemp -d); hm_setup "$T"; rm "$T/hm/hv.ready"; echo 91 > "$T/hm/battery12v.soc"
+    ( for v in 88 85 82; do sleep 2; echo $v > "$T/hm/battery12v.soc"; done ) &
+    BWD_TEST_INTERVAL=1 hm_run "$T" 12; wait
+    grep -q "Normal in accessory mode; if the car is READY, the ICCU may have failed" "$T/toasts" || fail "L2: without READY it should say so: $(cat "$T/toasts" 2>/dev/null)"
+    rm -rf "$T"; echo "  L2 jumps and accessory mode: ok"
+}
+
+# L3: the log of the car this comes from (2023, ICCU failed 2026-11-23), minute by minute:
+# warns at 83 %, eight minutes in
+t_L3() {
+    T=$(mktemp -d); mkdir -p "$T"
+    sed -n '/^LIVE=""; LIVE_LAST/,/^# The follow-up/p' "$ROOT/package/svc/watchdog.sh" > "$T/f.sh"
+    cat > "$T/r.sh" <<EOT
+STATE=$T; LIVE_DROP=8; LIVE_MIN=30; HMGAPI=1; HM_READY=1; WARN_TEXT=""
+fmt10() { echo "\$((\$1 / 10)).\$((\$1 % 10))"; }
+put() { _f=\$1; shift; echo "\$*" > "\$_f"; }
+log() { :; }; toast() { echo "\$N \$1"; }; now() { echo "\$N"; }
+. "$T/f.sh"
+for x in 0:91 65:89 132:89 197:89 261:87 327:85 394:84 461:83 528:82 594:81 661:79 728:78 794:77 858:77 1163:75 1714:72 1776:71 1845:70; do
+    N=\$((1000000 + \${x%%:*})); S_PCT10=\$((\${x#*:} * 10)); live_check
+done
+EOT
+    "$SH" "$T/r.sh" > "$T/toasts" 2>&1
+    [ "$(wc -l < "$T/toasts")" -eq 1 ] || fail "L3: expected one warning: $(cat "$T/toasts")"
+    grep -q "^1000461 12V isn't being charged: 91.0% -> 83.0% in 7 min" "$T/toasts" || fail "L3: expected it at 83 %: $(cat "$T/toasts")"
+    rm -rf "$T"; echo "  L3 the failed ICCU's own readings: warned after 8 minutes: ok"
+}
+
+# K1: HMG-API gives everything but the 12V after a battery swap: relearning, not "paused",
+# kept over a restart; when it's back nothing is compared with the old battery
+t_K1() {
+    T=$(mktemp -d); hm_setup "$T"; n=$(date +%s)
+    echo "$((n - 9000)) 20 820 830" > "$T/state/sessions"; echo "$((n - 7000)) 830" > "$T/state/last"; echo "$((n - 8000)) 820" > "$T/state/sess_start"
+    rm "$T/hm/battery12v.soc"
+    BWD_WAIT_S=0; BWD_GONE_S=3; export BWD_WAIT_S BWD_GONE_S
+    hm_run "$T" 2; grep -q '^state=waiting' "$T/state/status" || fail "K1: should wait at first"
+    hm_run "$T" 8; grep -q '^state=relearning' "$T/state/status" || fail "K1: should be relearning"
+    grep -q '^gone_since=[1-9]' "$T/state/status" || fail "K1: should say since when"
+    hm_run "$T" 2; grep -q '^state=relearning' "$T/state/status" || fail "K1: still relearning after a restart"
+    echo 60 > "$T/hm/battery12v.soc"; hm_run "$T" 4; unset BWD_WAIT_S BWD_GONE_S
+    grep -q '^state=ok' "$T/state/status" || fail "K1: should read again"
+    [ -e "$T/state/gone" ] && fail "K1: gone should be cleared"
+    grep -q 'while parked' "$T/toasts" 2>/dev/null && fail "K1: compared the new battery with the old: $(cat "$T/toasts")"
+    grep -q '^parked_drop10=$' "$T/state/status" || fail "K1: no parked change across the gap"
+    rm -rf "$T"; echo "  K1 the sensor relearning after a swap (HMG-API): ok"
+}
+
+# K2: the same in the NEMESIS version, where the readings go on without a 12V level; a
+# short miss isn't relearning; a car that never had a level never is
+t_K2() {
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/ever12v"; echo 000000ff > "$T/socval"
+    export BWD_GONE_S=3 BWD_TEST_INTERVAL=1
+    run "$T" 1; grep -q '^state=no_reading' "$T/state/status" || fail "K2: a short miss is no reading"
+    run "$T" 3; grep -q '^state=relearning' "$T/state/status" || fail "K2: should be relearning"
+    echo 00000050 > "$T/socval"; run "$T" 3; grep -q '^state=ok' "$T/state/status" || fail "K2: should read again"
+    rm -rf "$T/state/ever12v" "$T/state/sessions" "$T/state/relearned"; echo ffffffff > "$T/socval"
+    run "$T" 3; unset BWD_GONE_S BWD_TEST_INTERVAL
+    grep -q '^state=relearning' "$T/state/status" && fail "K2: a car that never had a level isn't relearning"
+    rm -rf "$T"; echo "  K2 relearning (NEMESIS): ok"
+}
+
+# K3: a drive that starts without a level is compared once the level comes, from there
+t_K3() {
+    T=$(mktemp -d); setup "$T"; n=$(date +%s); echo 1 > "$T/state/ever12v"; echo 00000000 > "$T/socval"
+    echo "$((n - 30000)) 830" > "$T/state/sess_start"; echo "$((n - 28000)) 850" > "$T/state/last"
+    ( sleep 14; echo 00000053 > "$T/socval" ) &
+    BWD_TEST_INTERVAL=1 run "$T" 12; wait
+    grep -q '^parked_drop10=20$' "$T/state/status" || fail "K3: should compare with the last drive once there's a level"
+    grep -q 'did not recover' "$T/toasts" 2>/dev/null && fail "K3: mixed two drives: $(cat "$T/toasts")"
+    rm -rf "$T"; echo "  K3 a level that comes late: ok"
+}
+
+# K4: the owner said the 12V was replaced: no comparison, and old collapses don't count
+t_K4() {
+    T=$(mktemp -d); setup "$T"; n=$(date +%s)
+    echo "$((n - 9000)) 950" > "$T/state/sess_start"; echo "$((n - 8000)) 950" > "$T/state/last"
+    echo "$((n - 90000)) 800 100" > "$T/state/dips"; echo "$((n - 1000))" > "$T/state/replaced"; echo 00000040 > "$T/socval"
+    run "$T" 3
+    grep -q '^dips=0$' "$T/state/status" || fail "K4: the old battery's collapse shouldn't count"
+    [ -s "$T/toasts" ] && fail "K4: compared with the old battery: $(cat "$T/toasts")"
+    rm -rf "$T"; echo "  K4 a replaced 12V starts fresh: ok"
+}
+
+CASES="A A2 B C D E F N O O2 Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 L1 L2 L3 K1 K2 K3 K4"
 OUT=$(mktemp -d)
 FAILED=""
 set -- $CASES
