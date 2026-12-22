@@ -784,7 +784,7 @@ live_check() {   # after a reading with the car on
     [ "$S_PCT10" -gt 0 ] || return 0
     _t=$(now)
     if [ "$LIVE_LAST" -gt 0 ] && [ $((LIVE_LAST - S_PCT10)) -ge 80 ]; then
-        log "12V jumped $(fmt10 "$LIVE_LAST")% -> $(fmt10 "$S_PCT10")% between two readings: the sensor correcting itself, or a fall; reading more often"
+        log "12V jumped $(fmt10 "$LIVE_LAST")% -> $(fmt10 "$S_PCT10")% between two readings: the sensor correcting itself or a fall, so it reads more often now"
         LIVE=""; FAST_T=$((_t + 1800))
     fi
     _keep=""; _hi=0; _ht=$_t
