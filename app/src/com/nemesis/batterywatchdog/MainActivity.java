@@ -289,6 +289,7 @@ public class MainActivity extends Activity {
         tl.addView(tool("Export to USB", new View.OnClickListener() { public void onClick(View v) { exportToUsb(); } }));
         tl.addView(tool("Import history\u2026", new View.OnClickListener() { public void onClick(View v) { importHistory(); } }));
         tl.addView(tool("Share data…", new View.OnClickListener() { public void onClick(View v) { showShareSteps(); } }));
+        tl.addView(tool("12V battery replaced\u2026", new View.OnClickListener() { public void onClick(View v) { confirmReplaced(); } }));
         LinearLayout pair = row();
         pair.addView(tool("Restart monitor", new View.OnClickListener() { public void onClick(View v) { restartService(); } }), tileLp(false));
         // HMG-API runs the service itself; no direct test runs from the app
@@ -598,6 +599,22 @@ public class MainActivity extends Activity {
             ctxLabel.setText("");
             setBanner("Battery Watchdog is also installed as an HMG-API mod, so this NEMESIS copy is idle. "
                 + "Keep one: uninstall this package in NEMESIS Manager, or remove the mod in HMG-API.");
+            chart.setData(lastN(drives, 30), warnPct * 10, dropPct * 10);
+            return;
+        }
+        if ("relearning".equals(state)) {
+            // the car had a 12V level and stopped giving one (svc/watchdog.sh, miss_tick)
+            long gone = parseL(kv(status, "gone_since"), 0);
+            boolean longGone = Relearn.tooLong(gone, System.currentTimeMillis() / 1000);
+            dial.show(-1, "--", longGone ? pal.amber : pal.muted);
+            setPill(longGone ? "No reading" : "Relearning", longGone ? pal.amber : pal.muted);
+            updLabel.setText(gone > 0 ? "No 12V level since " + time(gone) : "No 12V level right now");
+            int rhv = parse(kv(status, "hv10"), -1);
+            ctxLabel.setText(rhv > 0 ? "Main battery " + fmt10(rhv) + "%" : "");
+            setBanner(Relearn.text(longGone));
+            tParked.set("--", "Shows after a park", pal.text, false); tDrain.set("--", "", pal.text, false);
+            tLowest.set("--", "", pal.text, false);
+            showSoh(sohOk(parse(soh, -1)));
             chart.setData(lastN(drives, 30), warnPct * 10, dropPct * 10);
             return;
         }
@@ -1398,6 +1415,7 @@ public class MainActivity extends Activity {
     static final String[] USB_ROOTS = { "/storage/usb0", "/storage/usb1", "/storage/usb2",
             "/mnt/media_rw/usb0", "/mnt/media_rw/usb1" };
     static final String[] STATE_FILES = { "log.csv", "log.old.csv", "bms.csv", "sessions", "warnings", "dips", "status", "txn",
+            "rundown", "replaced", "gone", "relearned",
             "enabled", "warn_pct", "drop_pct", "interval_s", "toast_start" };
 
     void exportToUsb() {
@@ -1594,7 +1612,8 @@ public class MainActivity extends Activity {
         if (soh < 0 && bmsSoh10(status) > 0) soh = (bmsSoh10(status) + 5) / 10;
         return Report.build(loadDrives(status), runRoot("cat " + STATE + "/warnings 2>/dev/null"), warnPct, dropPct,
                 parse(kv(status, "pct10"), -1), parseL(kv(status, "updated"), 0), soh,
-                fw.length() > 0 ? fw : "?", appVersion(), System.currentTimeMillis() / 1000, java.util.TimeZone.getDefault());
+                fw.length() > 0 ? fw : "?", appVersion(), System.currentTimeMillis() / 1000, java.util.TimeZone.getDefault(),
+                parseL(runRoot("cat " + STATE + "/replaced 2>/dev/null").trim(), 0));
     }
 
     void showReport() {
@@ -1651,9 +1670,26 @@ public class MainActivity extends Activity {
             .setPositiveButton("Close", null).show();
     }
 
+    /** The owner fitted another 12V battery: the monitor compares nothing with the old one's numbers from here. */
+    void confirmReplaced() {
+        long at = parseL(runRoot("cat " + STATE + "/replaced 2>/dev/null").trim(), 0);
+        new AlertDialog.Builder(this).setTitle("12V battery replaced?")
+            .setMessage("Tap Replaced if the car has a new 12V battery. The next drive isn't compared with the old battery, its "
+                + "collapses no longer count, and reminders about it stop. Your history is kept.\n\n"
+                + "The car can take from about 4 hours to a day to show a 12V level again after a replacement."
+                + (at > 0 ? "\n\nLast marked as replaced: " + time(at) + "." : ""))
+            .setPositiveButton("Replaced", new DialogInterface.OnClickListener() { public void onClick(DialogInterface di, int w) {
+                String err = writeRoot(STATE + "/replaced", (System.currentTimeMillis() / 1000) + "\n");
+                toast(err.length() == 0 ? "Saved: starting fresh with the new 12V battery" : "Not saved: " + err);
+                refreshData();
+            } })
+            .setNegativeButton("Cancel", null).show();
+    }
+
     void clearHistory() {
         runRoot("rm -f " + STATE + "/log.csv " + STATE + "/log.old.csv " + STATE + "/sessions "
-                + STATE + "/warnings " + STATE + "/dips " + STATE + "/lines");
+                + STATE + "/warnings " + STATE + "/dips " + STATE + "/lines "
+                + STATE + "/rundown");
         toast("History cleared");
         refreshData();
     }

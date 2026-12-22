@@ -37,11 +37,20 @@ helps just as much.
   - it **dropped a lot while parked** (default: 15 points or more),
   - it **didn't recover during your last drive** (a drive of 20+ minutes that
     ended lower than it started).
+  - it **isn't being charged while the car is on**: fell 8 points or more within
+    30 minutes. The part that charges it (the ICCU) may have failed. This one
+    comes up right away, during the drive, while you can still park somewhere
+    safe. Once it charges again, a reminder says to have the 12V
+    tested: being run down can damage it even if it reads fine.
   - it **collapsed while parked**: fell below 20 %, or by 50 points or more.
     A second collapse within 30 days gets a stronger warning to have the
     battery tested. A failing 12V has shown up exactly like this: deep drops
     while parked, each looking fine again after the next drive, in the weeks
     before it died.
+- **After a battery replacement:** says the 12V sensor is relearning (usually 4
+  hours to a day) instead of just showing no reading, and doesn't compare the new
+  battery with the old one. Tap **Settings → Tools → 12V battery replaced** too,
+  so the old one's collapses stop counting.
 - **Parked change:** how long the car sat before this drive, how much the 12V
   changed in that time, and the rate per day.
 - **Drives are the car switched on**, not the screen: the head unit wakes
@@ -312,8 +321,11 @@ charge estimate; the head unit doesn't expose the 12V voltage.
 
 - **The 12V not being charged while driving**, for example a failing ICCU (the
   unit that charges the 12V on E-GMP cars). The 12V should hold or rise while
-  the car is on, so a drive of 20+ minutes that ends lower is flagged. This is
-  observed directly, while the head unit is on.
+  the car is on, so a fall of 8 points within 30 minutes is flagged at once, and a
+  drive of 20+ minutes that ends lower at the next start. This is observed
+  directly, while the head unit is on. In a log from a car whose ICCU failed, the
+  12V went from 91 to 70 % in 31 minutes; this check would have warned after 8. In
+  accessory mode (not READY) nothing charges the 12V, so a fall is normal then.
 - **A large drain while parked**, such as a module that doesn't sleep or an
   accessory left on, if it's big enough to show up between drives.
 - **A low 12V when you start the car.**
@@ -336,7 +348,8 @@ the battery terminals. These measure voltage continuously, including while
 parked, and report to a phone app. Keep paying attention to the car's own
 warnings, and have the 12V battery tested if you're unsure.
 
-The thresholds (60 % low, 15-point parked drop, 20-minute drive) are starting
+The thresholds (60 % low, 15-point parked drop, 20-minute drive, 8 points in 30
+minutes) are starting
 points, not values from Hyundai. Adjust them as you learn your car's normal
 pattern.
 
@@ -372,6 +385,11 @@ it alone if the car shows its own battery warnings.
 The app shows **Paused**: your firmware couldn't be verified; see [Safety](#safety).
 As an HMG-API mod, it says HMG-API's reason instead (for example, no 12V reading
 for this car yet).
+
+The app shows **Relearning**: the car gave a 12V level before and doesn't now.
+After the 12V battery was replaced, disconnected or went flat, its sensor needs
+about 4 hours to a day. If that didn't happen, or it lasts over two days, have the
+12V battery and its sensor checked.
 
 The app shows **Waiting…** and no reading:
 

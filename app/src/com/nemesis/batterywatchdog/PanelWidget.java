@@ -80,6 +80,11 @@ public class PanelWidget extends AppWidgetProvider {
         else if ("unverified".equals(state)) {
             text = "Paused"; colour = pal.amber; pill = "Paused";
             upd = MainActivity.hm() ? "HMG-API gives no 12V reading yet" : "Firmware not verified";
+        } else if ("relearning".equals(state)) {
+            text = "--"; pill = "Relearning";
+            if (Relearn.tooLong(MainActivity.parseL(MainActivity.kv(status, "gone_since"), 0), System.currentTimeMillis() / 1000)) {
+                colour = pal.amber; pill = "No reading"; upd = "No 12V level for over two days: have it checked";
+            } else upd = "The car's 12V sensor is relearning";
         } else if ("disabled".equals(state)) { text = "Off"; pill = "Monitor off"; upd = "Monitoring is turned off"; }
         else if ("other_install".equals(state)) { text = "Idle"; pill = "Idle"; upd = "The HMG-API mod is monitoring"; }
         else {
