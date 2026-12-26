@@ -33,38 +33,39 @@ public class PanelWidget extends AppWidgetProvider {
     @Override
     public void onReceive(Context c, Intent i) {
         super.onReceive(c, i);
-        if (REFRESH.equals(i.getAction())) refresh(c);
+        if (REFRESH.equals(i.getAction())) refresh(c, null);
     }
 
     @Override
-    public void onUpdate(Context c, AppWidgetManager m, int[] ids) { refresh(c); }
+    public void onUpdate(Context c, AppWidgetManager m, int[] ids) { refresh(c, null); }
 
-    static void refresh(Context c) {
+    static void refresh(Context c, final String hmgDir) {
         final Context app = c.getApplicationContext();
         new Thread("bwd-panel") {   // reading the state may run a process: off the main thread
             @Override public void run() {
-                try { show(app); } catch (Exception e) { /* keep the last picture */ }
+                try { show(app, hmgDir); } catch (Exception e) { /* keep the last picture */ }
             }
         }.start();
     }
 
-    static void show(Context app) {
-        MainActivity.detectMode();
-        String status = read("status");
-        int warnPct = MainActivity.parse(read("warn_pct").trim(), 60);
-        int dropPct = MainActivity.parse(read("drop_pct").trim(), 15);
+    static void show(Context app, String hmgDir) {
+        // A broadcast can arrive without an activity. Probe on this worker only then.
+        if (hmgDir == null) hmgDir = MainActivity.hmgDir(MainActivity.hmgMod());
+        String status = read(hmgDir, "status");
+        int warnPct = MainActivity.parse(read(hmgDir, "warn_pct").trim(), 60);
+        int dropPct = MainActivity.parse(read(hmgDir, "drop_pct").trim(), 15);
         int night = app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         boolean day = night == Configuration.UI_MODE_NIGHT_NO;
         float density = app.getResources().getDisplayMetrics().density;
         RemoteViews r = new RemoteViews(app.getPackageName(), R.layout.panel);
-        fill(r, status, warnPct, dropPct, day, density);
+        fill(r, hmgDir != null, status, warnPct, dropPct, day, density);
         Intent open = new Intent(app, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         r.setOnClickPendingIntent(R.id.panel_root, PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_UPDATE_CURRENT));
         AppWidgetManager.getInstance(app).updateAppWidget(new ComponentName(app, PanelWidget.class), r);
     }
 
     /** the page, in the app's design and colours (MainActivity.DAY / NIGHT) */
-    static void fill(RemoteViews r, String status, int warnPct, int dropPct, boolean day, float density) {
+    static void fill(RemoteViews r, boolean hmg, String status, int warnPct, int dropPct, boolean day, float density) {
         MainActivity.Pal pal = day ? MainActivity.DAY : MainActivity.NIGHT;
         String state = MainActivity.kv(status, "state");
         int p = MainActivity.parse(MainActivity.kv(status, "pct10"), -1);
@@ -79,7 +80,7 @@ public class PanelWidget extends AppWidgetProvider {
         else if ("waiting".equals(state)) { text = "\u2026"; pill = "Starting"; upd = "Waiting for the first reading"; }
         else if ("unverified".equals(state)) {
             text = "Paused"; colour = pal.amber; pill = "Paused";
-            upd = MainActivity.hm() ? "HMG-API gives no 12V reading yet" : "Firmware not verified";
+            upd = hmg ? "HMG-API gives no 12V reading yet" : "Firmware not verified";
         } else if ("disabled".equals(state)) { text = "Off"; pill = "Monitor off"; upd = "Monitoring is turned off"; }
         else if ("other_install".equals(state)) { text = "Idle"; pill = "Idle"; upd = "The HMG-API mod is monitoring"; }
         else {
@@ -162,18 +163,18 @@ public class PanelWidget extends AppWidgetProvider {
     }
 
     /** a file from the service's folder: directly under HMG-API, through nemesis root otherwise */
-    static String read(String name) {
+    static String read(String hmgDir, String name) {
         StringBuilder out = new StringBuilder();
         try {
             BufferedReader r;
             Process p = null;
-            if (MainActivity.hm()) {
-                File f = new File(MainActivity.STATE, name);
+            if (hmgDir != null) {
+                File f = new File(hmgDir, name);
                 if (!f.isFile()) return "";
                 r = new BufferedReader(new InputStreamReader(new FileInputStream(f)));
             } else {
                 p = Runtime.getRuntime().exec(new String[] { MainActivity.NEM, "root", "-c",
-                        "cat " + MainActivity.STATE + "/" + name + " 2>/dev/null" });
+                        "cat " + MainActivity.NEM_STATE + "/" + name + " 2>/dev/null" });
                 r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             }
             try {
