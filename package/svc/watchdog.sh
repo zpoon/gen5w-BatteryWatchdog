@@ -616,6 +616,10 @@ write_status() {   # state
         echo "soc_src=$S_SRC"
         echo "bcm_soc_m=$X_BCM_M"
         echo "bcm_soc_status=$X_BCM_ST"
+        echo "sns_state=$X_SNS_STATE"
+        echo "sns_invalid=$X_SNS_INVALID"
+        echo "sns_error=$X_SNS_ERROR"
+        echo "aux_opt=$X_AUX"
         echo "soh_raw=$SOH_RAW"
         echo "display=$DISP"
         if [ -n "$HMGAPI" ]; then echo "car_on_src=hmgapi"; elif [ -n "$TX_BCM_IGN" ]; then echo "car_on_src=ignition"; else echo "car_on_src=screen"; fi
