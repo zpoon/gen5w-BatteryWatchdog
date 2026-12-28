@@ -48,6 +48,10 @@ TX_BCM_IGN=""
 SYS_SVC=com.hkmc.micom.system
 SYS_IFACE=com.hkmc.micom.ISystemService
 TX_BOOT=""; BOOT_MODE=""
+# The EV service: getHEVStatus(number), for the 12V converter (part of the ICCU) and READY
+HEV_SVC=com.hkmc.micom.hev
+HEV_IFACE=com.hkmc.hev.IHEVService
+TX_HEV=""; N_LDC_ON=""; N_LDC_SUM=""; N_RDY=""; X_LDC_ON=""; X_LDC_SUM=""; X_RDY=""
 # Transaction numbers are NOT hard-wired: see verify() below.
 TX_SOC=""; TX_SOH=""; TX_HVSOC=""
 mkdir -p "$STATE" 2>/dev/null
@@ -189,19 +193,24 @@ screen_state() {
 # 22 01 05) and the cell voltages (22 01 02/03/04) about every 5 minutes, through the
 # MICOM, and MicomD logs the answers:
 #   ... m => c : ff 40 c7 80 c0 ad 00 2f 62 01 05 ff fb 74 0f ...
-# Counting from the byte after "62 01 05" (1 = the first): bytes 25-26 big-endian are
-# SOH x10 (the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level, bytes
-# 28-29 the energy left in 2 Wh steps. In 22 01 02/03/04 the cells start at byte 4, one
-# byte each in 0.02 V steps (32 per answer). Found by a Creta EV owner; credit to
-# go-micomd's EV6 notes for the MICOM diagnosis relay.
+# Counting from the byte after "62 01 05" (1 = the first), two layouts are read:
+#   a: bytes 25-26 big-endian SOH x10 (the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's
+#      battery level, bytes 28-29 the energy left in 2 Wh steps;
+#   b: the same one byte further on (26-27, 32, 29-30): a Creta EV's answers (#36: 39 of 39
+#      real answers over four days fit b and none fit a; its SOH matched a service report).
+#      Its energy bytes are taken to shift with the rest: TO CHECK.
+# Each layout's battery level is checked against the car's (below); the one that matches is
+# used, and an answer where both match with different SOH is skipped.
+# In 22 01 02/03/04 the cells start at byte 4, one byte each in 0.02 V steps (32 per
+# answer). Credit to go-micomd's EV6 notes for the MICOM diagnosis relay.
 # Read-only: nothing is sent to the car. bms_watch only reads MicomD's log, and keeps
 # numbers only: the same poll also reads the VIN (62 f1 90), so no MicomD line is ever
 # written anywhere, not to our log, the state files or the export. The main loop takes a
 # value only if its battery level matches the car's own reading (hv10) within 2 points,
 # which also catches a car whose answer has another layout.
-BMS_SEEN=$STATE/bms_seen      # bms_watch -> main loop: "<time> <soh10> <dsoc10> <energy_wh>"
+BMS_SEEN=$STATE/bms_seen      # bms_watch -> main loop: "<time> <soh10> <dsoc10> <energy_wh>" for layout a, then b ("-" where not valid)
 BMS_CELLS=$STATE/bms_cells    # "<time> <lowest mV> <highest mV> <cells>"
-BMS_SOH10=""; BMS_T=0; BMS_CHECK=""; BMS_SEEN_T=0; BMS_LOGGED_T=0; BMS_ROW=""
+BMS_SOH10=""; BMS_T=0; BMS_CHECK=""; BMS_SEEN_T=0; BMS_LOGGED_T=0; BMS_ROW=""; BMS_LAYOUT=""
 CELL_MIN=""; CELL_MAX=""; CELL_N=""
 
 # bms_byte <n> <bytes...>: the n-th byte (1 = first) as a number, or nothing
@@ -223,13 +232,21 @@ bms_line() {   # one MicomD line: numbers to $BMS_SEEN / $BMS_CELLS, the line it
     [ $# -ge 3 ] || return 0
     _pid=$3; shift 3
     if [ "$_pid" = 05 ]; then
-        _a=$(bms_byte 25 "$@"); _b=$(bms_byte 26 "$@"); _d=$(bms_byte 31 "$@")
-        _e1=$(bms_byte 28 "$@"); _e2=$(bms_byte 29 "$@")
-        [ -n "$_a" ] && [ -n "$_b" ] && [ -n "$_d" ] || return 0
-        _soh=$(( _a * 256 + _b )); _dsoc=$(( _d * 5 ))
-        [ "$_soh" -ge 500 ] && [ "$_soh" -le 1000 ] && [ "$_dsoc" -le 1000 ] || return 0
-        _e=""; [ -n "$_e1" ] && [ -n "$_e2" ] && _e=$(( (_e1 * 256 + _e2) * 2 ))
-        put "$BMS_SEEN" "$(now) $_soh $_dsoc $_e"
+        _out=""; _any=""
+        for _o in 0 1; do   # layout a, then b (one byte further on)
+            _a=$(bms_byte $((25 + _o)) "$@"); _b=$(bms_byte $((26 + _o)) "$@"); _d=$(bms_byte $((31 + _o)) "$@")
+            _e1=$(bms_byte $((28 + _o)) "$@"); _e2=$(bms_byte $((29 + _o)) "$@")
+            _soh=-; _dsoc=-; _e=-
+            if [ -n "$_a" ] && [ -n "$_b" ] && [ -n "$_d" ]; then
+                _s=$(( _a * 256 + _b )); _p=$(( _d * 5 ))
+                if [ "$_s" -ge 500 ] && [ "$_s" -le 1000 ] && [ "$_p" -le 1000 ]; then
+                    _soh=$_s; _dsoc=$_p; _any=1
+                    [ -n "$_e1" ] && [ -n "$_e2" ] && _e=$(( (_e1 * 256 + _e2) * 2 ))
+                fi
+            fi
+            _out="$_out $_soh $_dsoc $_e"
+        done
+        [ -n "$_any" ] && put "$BMS_SEEN" "$(now)$_out"
         return 0
     fi
     # cells: bytes 4-35, 0.02 V each; 125-215 (2.5-4.3 V) counts as a cell
@@ -276,18 +293,37 @@ bms_start() {
 }
 
 # main loop: take what bms_watch saw, if its battery level matches the car's (hv10)
+# bms_fits <dsoc10>: a layout's battery level within 2 points of the car's (hv10)
+bms_fits() {
+    case "$1" in ''|-) return 1;; esac
+    [ -n "$HV10" ] && [ $(($1 - HV10)) -le 20 ] && [ $((HV10 - $1)) -le 20 ]
+}
+
 bms_take() {
     if [ -r "$BMS_SEEN" ]; then
-        read -r _t _soh _dsoc _e < "$BMS_SEEN" 2>/dev/null
-        if [ -n "$_t" ] && [ "$_t" != "$BMS_SEEN_T" ]; then
+        read -r _t _sa _da _ea _sb _db _eb < "$BMS_SEEN" 2>/dev/null
+        if [ -n "$_t" ] && [ "$_t" != "$BMS_SEEN_T" ] && [ -n "$HV10" ]; then
             BMS_SEEN_T=$_t
-            if [ -n "$HV10" ] && [ $((_dsoc - HV10)) -le 20 ] && [ $((HV10 - _dsoc)) -le 20 ]; then
-                [ "$BMS_CHECK" = ok ] || log "HV health from the battery controller's diagnosis: $(fmt10 "$_soh")% (its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%)"
-                BMS_SOH10=$_soh; BMS_T=$_t; BMS_CHECK=ok; BMS_ROW="$_t,$_soh,$_dsoc,$_e"
-            elif [ -n "$HV10" ]; then
-                [ "$BMS_CHECK" = mismatch ] || log "the battery controller's diagnosis doesn't match this car: its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%; not used"
-                BMS_CHECK=mismatch
+            _lay=""
+            if bms_fits "$_da"; then _lay=a; fi
+            if bms_fits "$_db"; then
+                if [ -z "$_lay" ]; then _lay=b
+                elif [ "$_sa" != "$_sb" ]; then _lay=both; fi   # both fit and disagree: can't tell
             fi
+            case "$_lay" in
+                a|b)
+                    if [ "$_lay" = a ]; then _soh=$_sa; _dsoc=$_da; _e=$_ea; else _soh=$_sb; _dsoc=$_db; _e=$_eb; fi
+                    [ "$_e" = - ] && _e=""
+                    { [ "$BMS_CHECK" = ok ] && [ "$BMS_LAYOUT" = "$_lay" ]; } || log "HV health from the battery controller's diagnosis: $(fmt10 "$_soh")% (layout $_lay, its battery level $(fmt10 "$_dsoc")%, the car's $(fmt10 "$HV10")%)"
+                    BMS_SOH10=$_soh; BMS_T=$_t; BMS_CHECK=ok; BMS_LAYOUT=$_lay; BMS_ROW="$_t,$_soh,$_dsoc,$_e" ;;
+                both)
+                    [ "$BMS_CHECK" = ambiguous ] || log "the battery controller's diagnosis fits both layouts with different health ($(fmt10 "$_sa")% / $(fmt10 "$_sb")%), not used"
+                    BMS_CHECK=ambiguous ;;
+                *)
+                    _shown=$_da; [ "$_shown" = - ] && _shown=$_db
+                    [ "$BMS_CHECK" = mismatch ] || log "the battery controller's diagnosis doesn't match this car: its battery level $(fmt10 "$_shown")%, the car's $(fmt10 "$HV10")%; not used"
+                    BMS_CHECK=mismatch ;;
+            esac
         fi
     fi
     _ct=0
@@ -311,9 +347,9 @@ bms_take() {
 # contains no bracket characters at all: KitKat's mksh failed to parse two
 # earlier versions that matched on the bracket ("'{' unmatched" here).
 #   word 1 = "Result:"   word 2 = "Parcel" + status   word 3 = value
-call_word() {   # txn [service] -> RAW
+call_word() {   # txn [service] [number to pass] -> RAW
     RAW=""
-    _o=$(service call "${2:-$SVC}" "$1" 2>/dev/null)
+    _o=$(service call "${2:-$SVC}" "$1" ${3:+i32 "$3"} 2>/dev/null)
     set -- $_o
     [ "$1" = "Result:" ] || return 1
     case "$2" in *00000000) ;; *) return 1;; esac
@@ -573,12 +609,18 @@ sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
     # only called when their numbers were resolved by name for this firmware
     X_SNS_STATE=$(xread "$TX_SNS_STATE"); X_SNS_INVALID=$(xread "$TX_SNS_INVALID")
     X_SNS_ERROR=$(xread "$TX_SNS_ERROR"); X_AUX=$(xread "$TX_AUX"); X_CHG=$(xread "$TX_CHG")
+    X_LDC_ON=$(hevread "$N_LDC_ON"); X_LDC_SUM=$(hevread "$N_LDC_SUM"); X_RDY=$(hevread "$N_RDY")
     read_temp
 }
 
 xread() {   # txn [service] -> the reply's first word as a number, or nothing (no txn / call failed)
     [ -n "$1" ] || return 0
     call_word "$1" "$2" && hex2dec "$RAW"
+}
+
+hevread() {   # reading's number -> its value, or nothing
+    [ -n "$TX_HEV" ] && [ -n "$1" ] || return 0
+    call_word "$TX_HEV" "$HEV_SVC" "$1" && hex2dec "$RAW"
 }
 
 # Why the head unit started (MICOM's boot mode, SystemProtocol.BootMode): kept with each
@@ -600,7 +642,9 @@ read_boot() {   # sets BOOT_MODE (a name, or empty)
 }
 
 append() {   # event raw pct10
-    echo "$(now),$1,$2,$3,$SOH_RAW,$HV10,$TEMP_C,$X_SNS_STATE,$X_SNS_INVALID,$X_SNS_ERROR,$X_AUX,$X_CHG" >> "$LOG"
+    # the 12V converter's columns only where they're read, so other cars' lines stay as they were
+    _c=""; [ -n "$X_LDC_ON$X_LDC_SUM$X_RDY" ] && _c=",$X_LDC_ON,$X_LDC_SUM,$X_RDY"
+    echo "$(now),$1,$2,$3,$SOH_RAW,$HV10,$TEMP_C,$X_SNS_STATE,$X_SNS_INVALID,$X_SNS_ERROR,$X_AUX,$X_CHG$_c" >> "$LOG"
     LINES=$((LINES + 1))
     if [ "$LINES" -ge "$MAX_LINES" ]; then mv "$LOG" "$STATE/log.old.csv" 2>/dev/null; LINES=0; put "$STATE/lines" 0
     elif [ $((LINES % 50)) -eq 0 ]; then put "$STATE/lines" "$LINES"; fi   # save the count only now and then
@@ -616,6 +660,13 @@ write_status() {   # state
         echo "soc_src=$S_SRC"
         echo "bcm_soc_m=$X_BCM_M"
         echo "bcm_soc_status=$X_BCM_ST"
+        echo "sns_state=$X_SNS_STATE"
+        echo "sns_invalid=$X_SNS_INVALID"
+        echo "sns_error=$X_SNS_ERROR"
+        echo "aux_opt=$X_AUX"
+        echo "ldc_on=$X_LDC_ON"
+        echo "ldc_sum=$X_LDC_SUM"
+        echo "ev_rdy=$X_RDY"
         echo "soh_raw=$SOH_RAW"
         echo "display=$DISP"
         if [ -n "$HMGAPI" ]; then echo "car_on_src=hmgapi"; elif [ -n "$TX_BCM_IGN" ]; then echo "car_on_src=ignition"; else echo "car_on_src=screen"; fi
@@ -623,6 +674,7 @@ write_status() {   # state
         echo "bms_soh10=$BMS_SOH10"
         echo "bms_t=$BMS_T"
         echo "bms_check=$BMS_CHECK"
+        echo "bms_layout=$BMS_LAYOUT"
         echo "cell_min_mv=$CELL_MIN"
         echo "cell_max_mv=$CELL_MAX"
         echo "cells=$CELL_N"
@@ -646,6 +698,8 @@ write_status() {   # state
         echo "ever12v=$EVER12"
         echo "no12v=$NO12"
         echo "no12v_drives=$NO12D"
+        echo "gone_since=$GONE"
+        echo "relearned=$RELEARNED"
         [ -n "$HMGAPI" ] && echo "hm_error=$HM_ERR"
     } > "$STATE/status" 2>/dev/null
 }
@@ -703,6 +757,8 @@ load_cfg() {
     DIP_PCT=$(cfg dip_pct 20)       # a "collapse": falling below this while parked,
     DIP_DROP=$(cfg dip_drop 50)     # or by this many points or more
     DIP_DAYS=$(cfg dip_days 30)     # collapses counted over this many days
+    LIVE_DROP=$(cfg live_drop 8)    # "not charging": falling this many points with the car on,
+    LIVE_MIN=$(cfg live_min 30)     # within this many minutes
     # The Decode setting is gone: on a car that sends the 12V as a whole number (every car
     # so far), Float turned 95% into 0 (issue #28). Auto tells the two apart by the raw value
     # (a whole number 0-100 is far below any float of 1 or more), so the file is ignored.
@@ -719,7 +775,9 @@ load_cfg() {
 
 # sampling interval right now: early_s for the first early_min of a drive, then interval_s
 cur_interval() {
-    if [ -n "$SESS_T" ] && [ "$SESS_T" -gt 0 ] 2>/dev/null && [ $(( $1 - SESS_T )) -lt $(( EARLY_MIN * 60 )) ]; then
+    if [ "$1" -lt "$FAST_T" ]; then
+        [ "$EARLY_S" -lt "$INTERVAL" ] && echo "$EARLY_S" || echo "$INTERVAL"   # the 12V is falling: watch it closely
+    elif [ -n "$SESS_T" ] && [ "$SESS_T" -gt 0 ] 2>/dev/null && [ $(( $1 - SESS_T )) -lt $(( EARLY_MIN * 60 )) ]; then
         echo "$EARLY_S"
     else
         echo "$INTERVAL"
@@ -733,6 +791,7 @@ dips_count() {
     _since=0
     # with no real clock the times are uptimes: count them all
     [ "$CLOCK_OK" = 1 ] && _since=$(( $(now) - DIP_DAYS * 86400 ))
+    _repl=$(cfg replaced 0); [ "$_repl" -gt "$_since" ] && _since=$_repl   # another battery's don't count
     _n=0; _keep=""
     while read -r _t _a _b; do
         case "$_t" in ''|*[!0-9]*) continue;; esac
@@ -761,6 +820,106 @@ tally12() {   # [drive]
     fi
 }
 
+# ---- the 12V falls while the car is on: it isn't being charged ------------------
+# With the car on (READY), the ICCU holds the 12V up from the main battery. On a 2023
+# car whose ICCU failed, the 12V went from 91 to 70 % in 31 minutes; in that log's 100
+# other stretches awake it never fell 8 points within 30 minutes. So LIVE_DROP points
+# within LIVE_MIN minutes warns at once, while the car can still be parked somewhere
+# safe, and again every 15 points further down. One jump of 8 points or more between two
+# readings is the sensor correcting itself (seen: 81 to 74 in a minute): it starts over
+# from there and reads every minute for a while, so a real fall still shows.
+# The ignition can be on without READY (accessory mode), and then nothing charges the 12V
+# and that's normal: only HMG-API's hv.ready is sure, so the text says so otherwise.
+LIVE=""; LIVE_LAST=0; LIVE_WARNED=""; FAST_T=0
+live_reset() { LIVE=""; LIVE_LAST=0; LIVE_WARNED=""; FAST_T=0; }
+live_check() {   # after a reading with the car on
+    [ "$S_PCT10" -gt 0 ] || return 0
+    _t=$(now)
+    if [ "$LIVE_LAST" -gt 0 ] && [ $((LIVE_LAST - S_PCT10)) -ge 80 ]; then
+        log "12V jumped $(fmt10 "$LIVE_LAST")% -> $(fmt10 "$S_PCT10")% between two readings: the sensor correcting itself or a fall, so it reads more often now"
+        LIVE=""; FAST_T=$((_t + 1800))
+    fi
+    _keep=""; _hi=0; _ht=$_t
+    for _e in $LIVE; do
+        _et=${_e%%:*}; _ev=${_e#*:}
+        [ $((_t - _et)) -le $((LIVE_MIN * 60)) ] && [ "$_t" -ge "$_et" ] || continue
+        _keep="$_keep $_e"
+        [ "$_ev" -ge "$_hi" ] && { _hi=$_ev; _ht=$_et; }
+    done
+    LIVE="$_keep $_t:$S_PCT10"; LIVE_LAST=$S_PCT10
+    _d=$((_hi - S_PCT10))
+    [ "$_d" -ge 30 ] && [ "$FAST_T" -lt $((_t + 600)) ] && FAST_T=$((_t + 600))
+    if [ -n "$LIVE_WARNED" ]; then
+        # keep the lowest level for the follow-up after the repair
+        _rt=""; _rl=""
+        [ -r "$STATE/rundown" ] && read -r _rt _rl _x < "$STATE/rundown"
+        [ -n "$_rt" ] && [ "$S_PCT10" -lt "$_rl" ] 2>/dev/null && put "$STATE/rundown" "$_rt $S_PCT10 0 0"
+        [ "$S_PCT10" -le $((LIVE_WARNED - 150)) ] || return 0
+    fi
+    [ "$_d" -ge $((LIVE_DROP * 10)) ] || return 0
+    [ -z "$LIVE_WARNED" ] && put "$STATE/rundown" "$_t $S_PCT10 0 0"
+    LIVE_WARNED=$S_PCT10
+    _m=$(( (_t - _ht) / 60 )); [ "$_m" -lt 1 ] && _m=1
+    WARN_TEXT="12V isn't being charged: $(fmt10 "$_hi")% -> $(fmt10 "$S_PCT10")% in $_m min"
+    if [ -n "$HMGAPI" ] && [ "$HM_READY" = 1 ]; then WARN_TEXT="$WARN_TEXT. The ICCU may have failed: park somewhere safe and have it checked"
+    else WARN_TEXT="$WARN_TEXT. Normal in accessory mode; if the car is READY, the ICCU may have failed: park somewhere safe and have it checked"; fi
+    log "WARN $WARN_TEXT"; echo "$_t $WARN_TEXT" >> "$STATE/warnings"; toast "$WARN_TEXT"
+}
+
+# The follow-up: a 12V that was run down when it stopped charging can look fine once the
+# car charges it again and still fail weeks later (the same car: new ICCU, normal readings
+# for a month, then dead overnight). Said at the first drive after it recovered and once
+# more two weeks later, when there's nothing else to warn about; forgotten after 60 days or
+# once the owner says the 12V was replaced. rundown: <when> <lowest> <last said> <times>
+rundown_note() {   # sets WARN_TEXT when it's time
+    [ "$CLOCK_OK" = 1 ] && [ -r "$STATE/rundown" ] || return 0
+    _rt=0; _rl=0; _rs=0; _rn=0
+    read -r _rt _rl _rs _rn < "$STATE/rundown"
+    case "$_rt$_rl$_rs$_rn" in ''|*[!0-9]*) rm -f "$STATE/rundown"; return 0;; esac
+    _age=$((SESS_T - _rt))
+    if [ "$_age" -gt 5184000 ] || [ "$(cfg replaced 0)" -ge "$_rt" ]; then rm -f "$STATE/rundown"; return 0; fi
+    [ -z "$WARN_TEXT" ] && [ "$_rn" -lt 2 ] || return 0
+    [ "$S_PCT10" -ge 800 ] || [ "$S_PCT10" -ge $((_rl + 100)) ] || return 0
+    [ "$_rn" -eq 0 ] || [ $((SESS_T - _rs)) -ge 1209600 ] || return 0
+    _dy=$((_age / 86400))
+    case "$_dy" in 0) _ago="earlier";; 1) _ago="1 day ago";; *) _ago="$_dy days ago";; esac
+    WARN_TEXT="12V stopped charging $_ago (fell to $(fmt10 "$_rl")%). That can damage the battery: have it tested, even if it reads fine now"
+    put "$STATE/rundown" "$_rt $_rl $SESS_T $((_rn + 1))"
+    NO_TEMP=1
+}
+
+# ---- the 12V level goes missing on a car that had one ---------------------------
+# After the 12V was replaced, disconnected or went flat, its sensor has to relearn and the
+# car gives no level for some hours, up to about a day. GONE is when it went missing, set
+# after GONE_S seconds with the car on (right after a long sleep it can be empty for a
+# moment). When it's back, it may be another battery: nothing is compared with before, and
+# falls while parked aren't warned about for a day while the sensor settles.
+GONE=""; RELEARNED=""; MISS_U=""; GONE_S=${BWD_GONE_S:-600}
+gone_load() {
+    EVER12=$(cfg ever12v 0); NO12=$(cfg no12v 0); NO12D=$(cfg no12v_drives 0)
+    # a history from before ever12v was kept (0.8.0): it had readings too
+    [ "$EVER12" != 1 ] && [ -s "$STATE/sessions" ] && { EVER12=1; put "$STATE/ever12v" 1; }
+    GONE=$(cfg gone 0); [ "$GONE" -gt 0 ] || GONE=""
+    RELEARNED=$(cfg relearned 0); [ "$RELEARNED" -gt 0 ] || RELEARNED=""
+}
+miss_tick() {   # the car is on and there's no 12V level
+    [ "$EVER12" = 1 ] && [ -z "$GONE" ] || return 0
+    _u=$(uptime_s)
+    [ -n "$MISS_U" ] || MISS_U=$_u
+    [ $((_u - MISS_U)) -ge "$GONE_S" ] || return 0
+    GONE=$(( $(now) - (_u - MISS_U) )); put "$STATE/gone" "$GONE"
+    WARN_TEXT=""; PARK_MIN=""; PARK_DROP10=""; PARK_RATE10=""
+    log "no 12V level for $((_u - MISS_U)) s on a car that had one: the sensor is relearning (battery replaced, disconnected or flat), or it failed"
+}
+reading_back() {   # a 12V level came: true when it had gone missing
+    MISS_U=""
+    [ -n "$GONE" ] || return 1
+    log "the 12V level is back after $(( ($(now) - GONE) / 60 )) min: starting the comparisons fresh"
+    GONE=""; RELEARNED=$(now); put "$STATE/relearned" "$RELEARNED"
+    rm -f "$STATE/gone" "$STATE/last" "$STATE/sess_start" "$STATE/low_warned"
+    return 0
+}
+
 # ---- a new drive: compare with the previous one and warn -----------------------
 session_start() {   # reason
     [ "$SETTLE" -gt 0 ] 2>/dev/null && sleep "$SETTLE"
@@ -768,17 +927,25 @@ session_start() {   # reason
     sample; tally12 drive; bms_take
     append start "$S_RAW" "$S_PCT10"
     SESS_T=$(now); SESS_P=$S_PCT10; LAST_SAMPLE=$SESS_T
-    WARN_TEXT=""; PREV_LINE=""
+    WARN_TEXT=""; PREV_LINE=""; NO_TEMP=""; live_reset
     if [ "$S_PCT10" -lt 0 ]; then
         log "session [$1]: no valid 12V reading, raw=$S_RAW"
-        write_status no_reading
+        miss_tick
+        if [ -n "$GONE" ]; then write_status relearning; else write_status no_reading; fi
         return
     fi
+    reading_back; live_check
     read_boot
     log "session [$1]: 12V $(fmt10 "$S_PCT10")% raw=$S_RAW soh_raw=$SOH_RAW hv10=$HV10 temp_c=$TEMP_C${BOOT_MODE:+ start=$BOOT_MODE}"
     PS_T=""; PS_P=""; PE_T=""; PE_P=""
     [ -r "$STATE/sess_start" ] && read -r PS_T PS_P < "$STATE/sess_start"
     [ -r "$STATE/last" ] && read -r PE_T PE_P < "$STATE/last"
+
+    # the owner said the 12V was replaced: the old one's numbers say nothing about it
+    _repl=$(cfg replaced 0)
+    [ "$_repl" -gt 0 ] && [ "$PE_T" -le "$_repl" ] 2>/dev/null && { PE_T=""; PE_P=""; PS_T=""; PS_P=""; }
+    _settling=""
+    [ -n "$RELEARNED" ] && [ $((SESS_T - RELEARNED)) -lt 86400 ] && _settling=1
 
     PARK_MIN=""; PARK_DROP10=""; PARK_RATE10=""
     # A collapse: the 12V fell below dip_pct while parked (from at or above it), or by
@@ -823,7 +990,7 @@ session_start() {   # reason
             PARK_DROP10=$DROP
             [ "$PARK_MIN" -ge 60 ] && PARK_RATE10=$(( DROP * 1440 / PARK_MIN ))
         fi
-        if [ "$DIP" != 1 ] && [ "$DROP" -ge $((DROP_PCT * 10)) ]; then
+        if [ "$DIP" != 1 ] && [ -z "$_settling" ] && [ "$DROP" -ge $((DROP_PCT * 10)) ]; then
             W="12V dropped $(fmt10 "$DROP") pts while parked: $(fmt10 "$PE_P")% -> $(fmt10 "$S_PCT10")%"
             WARN_TEXT=${WARN_TEXT:+$WARN_TEXT; }$W
         fi
@@ -832,7 +999,7 @@ session_start() {   # reason
             REC=$((PE_P - PS_P))
             PREV_LINE="$PS_T $DRIVE_MIN $PS_P $PE_P"
             echo "$PREV_LINE" >> "$STATE/sessions"
-            if [ "$DRIVE_MIN" -ge 20 ] && [ "$DRIVE_MIN" -le 1440 ] && [ "$REC" -lt 0 ]; then
+            if [ -z "$_settling" ] && [ "$DRIVE_MIN" -ge 20 ] && [ "$DRIVE_MIN" -le 1440 ] && [ "$REC" -lt 0 ]; then
                 W="12V did not recover on last drive: $(fmt10 "$PS_P")% -> $(fmt10 "$PE_P")% over ${DRIVE_MIN} min"
                 WARN_TEXT=${WARN_TEXT:+$WARN_TEXT; }$W
             fi
@@ -840,10 +1007,11 @@ session_start() {   # reason
     fi
     put "$STATE/sess_start" "$SESS_T $SESS_P"
     put "$STATE/last" "$SESS_T $SESS_P"
+    rundown_note
     if [ -n "$WARN_TEXT" ] && [ -n "$LOW_QUIET" ] && [ "$WARN_TEXT" = "12V battery low: $(fmt10 "$S_PCT10")%" ]; then
         log "low again, already warned at $(fmt10 "$_lw")%: $WARN_TEXT (no pop-up)"
     elif [ -n "$WARN_TEXT" ]; then
-        [ -n "$TEMP_C" ] && WARN_TEXT="$WARN_TEXT, outside $(( TEMP_C * 9 / 5 + 32 ))F"
+        [ -n "$TEMP_C" ] && [ -z "$NO_TEMP" ] && WARN_TEXT="$WARN_TEXT, outside $(( TEMP_C * 9 / 5 + 32 ))F"
         log "WARN $WARN_TEXT"; echo "$(now) $WARN_TEXT" >> "$STATE/warnings"; toast "$WARN_TEXT"
     elif [ "$TOAST_START" = "1" ]; then
         toast "12V battery $(fmt10 "$S_PCT10")%"
@@ -875,7 +1043,7 @@ isnum() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -gt 0 ] && [ "$1" -l
 verify() {
     VERIFIED=0; TX_SOC=""; TX_SOH=""; TX_HVSOC=""
     TX_SNS_STATE=""; TX_SNS_INVALID=""; TX_SNS_ERROR=""; TX_AUX=""; TX_CHG=""; TX_BCM_M=""; TX_BCM_ST=""
-    TX_BCM_IGN=""; TX_BOOT=""
+    TX_BCM_IGN=""; TX_BOOT=""; TX_HEV=""; N_LDC_ON=""; N_LDC_SUM=""; N_RDY=""
     if [ -n "$HMGAPI" ]; then
         # HMG-API's map for this car resolves the readings; no numbers here
         hm_read
@@ -894,12 +1062,13 @@ verify() {
         VERIFY_WHY=interface_mismatch; return
     fi
     if [ -r "$STATE/txn" ]; then
-        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""; _bm=""; _bs=""; _bi=""; _bo=""
+        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""; _bm=""; _bs=""; _bi=""; _bo=""; _hs=""; _lo=""; _ls=""; _er=""
         while IFS='=' read -r _k _v; do
             case "$_k" in fw) _fw=$_v;; soc) _soc=$_v;; hv) _hv=$_v;; soh) _soh=$_v;;
                 sns_state) _ss=$_v;; sns_invalid) _si=$_v;; sns_error) _se=$_v;;
                 aux_opt) _ax=$_v;; chg_status) _cs=$_v;; source) _src=$_v;;
-                bcm_soc_m) _bm=$_v;; bcm_soc_status) _bs=$_v;; bcm_ign) _bi=$_v;; sys_bootmode) _bo=$_v;; esac
+                bcm_soc_m) _bm=$_v;; bcm_soc_status) _bs=$_v;; bcm_ign) _bi=$_v;; sys_bootmode) _bo=$_v;;
+                hev_status) _hs=$_v;; ldc_on) _lo=$_v;; ldc_sum) _ls=$_v;; ev_rdy) _er=$_v;; esac
         done < "$STATE/txn"
         if [ -n "$FW" ] && [ "$_fw" = "$FW" ] && isnum "$_soc"; then
             TX_SOC=$_soc
@@ -915,6 +1084,10 @@ verify() {
                 fi
                 if isnum "$_bo" && service list 2>/dev/null | grep "$SYS_SVC" | grep -q "$SYS_IFACE"; then
                     TX_BOOT=$_bo
+                fi
+                if isnum "$_hs" && service list 2>/dev/null | grep "$HEV_SVC" | grep -q "$HEV_IFACE"; then
+                    TX_HEV=$_hs
+                    isnum "$_lo" && N_LDC_ON=$_lo; isnum "$_ls" && N_LDC_SUM=$_ls; isnum "$_er" && N_RDY=$_er
                 fi
             fi
             VERIFIED=1; VERIFY_WHY=resolved_by_name; return
@@ -977,6 +1150,7 @@ LAST_TICK=$(now)
 LAST_SAMPLE=0
 SESS_T=""; SESS_P=""; PREV_LINE=""; WARN_TEXT=""; S_PCT10=-1; S_RAW=""
 DIPS_N=0; dips_count
+gone_load
 PARK_MIN=""; PARK_DROP10=""; PARK_RATE10=""
 NEED_SESSION=service_start
 OFF_T=0
@@ -1008,7 +1182,13 @@ while :; do
         # make no calls; recheck in a minute in case the app has resolved the numbers
         # under HMG-API, the first minutes after a start or update are "waiting": its
         # readings can take a minute to come up, and that isn't "not supported"
-        if [ -n "$HMGAPI" ] && [ $(( $(uptime_s) - START_UP )) -lt "${BWD_WAIT_S:-300}" ]; then write_status waiting
+        # HMG-API answers, just without a 12V level, on a car that had one: the sensor is
+        # relearning (after a battery swap the head unit starts up like this)
+        _ans=""; [ -n "$HMGAPI" ] && [ "$EVER12" = 1 ] && [ "$HM_READY" != 0 ] && [ -n "$HM_HV$HM_READY" ] && _ans=1
+        if [ -n "$_ans" ]; then miss_tick; else MISS_U=""; fi
+        if [ -n "$GONE" ] && [ -n "$HMGAPI" ]; then write_status relearning
+        elif [ -n "$_ans" ]; then write_status waiting
+        elif [ -n "$HMGAPI" ] && [ $(( $(uptime_s) - START_UP )) -lt "${BWD_WAIT_S:-300}" ]; then write_status waiting
         else write_status unverified; fi
         LOOPS=$((LOOPS + 1))
         [ -n "$BWD_TEST" ] && [ "$LOOPS" -ge "${BWD_TEST_LOOPS:-3}" ] && break
@@ -1047,8 +1227,19 @@ while :; do
         sample; tally12; bms_take
         append sample "$S_RAW" "$S_PCT10"
         LAST_SAMPLE=$T
-        if [ "$S_PCT10" -gt 0 ]; then put "$STATE/last" "$(now) $S_PCT10"; write_status ok; panel_refresh; fi
+        if [ "$S_PCT10" -gt 0 ]; then
+            # the drive started without a level, or it had gone missing: start from this one
+            if reading_back || [ "$SESS_P" -le 0 ] 2>/dev/null; then NEED_SESSION=reading_back
+            else
+                live_check
+                put "$STATE/last" "$(now) $S_PCT10"; write_status ok; panel_refresh
+            fi
+        else
+            miss_tick
+            [ -n "$GONE" ] && { write_status relearning; panel_refresh; }
+        fi
     fi
+    [ "$DISP" = off ] && MISS_U=""
 
     # the head unit awake with the car off (it wakes itself while parked, or for a door,
     # a remote command, a charge): one reading, logged as "wake", never a drive

@@ -118,12 +118,19 @@ final class Report {
     static String build(List<long[]> drives, String warningsFile, int warnPct, int dropPct,
                         int pct10, long updated, int soh, String firmware, String appVersion,
                         long now, TimeZone tz) {
+        return build(drives, warningsFile, warnPct, dropPct, pct10, updated, soh, firmware, appVersion, now, tz, 0);
+    }
+
+    /** @param replaced when the owner said the 12V was replaced (epoch), or 0: older collapses are another battery's */
+    static String build(List<long[]> drives, String warningsFile, int warnPct, int dropPct,
+                        int pct10, long updated, int soh, String firmware, String appVersion,
+                        long now, TimeZone tz, long replaced) {
         SimpleDateFormat day = fmt("MMM d, yyyy", tz), when = fmt("MMM d, yyyy h:mm a", tz), wk = fmt("MMM d", tz);
         int warn10 = warnPct * 10;
         List<Warning> warns = warnings(warningsFile);
         List<long[]> dips = collapses(drives);
         int dips30 = 0, dips90 = 0;
-        for (long[] c : dips) { if (c[0] >= now - 30 * 86400L) dips30++; if (c[0] >= now - 90 * 86400L) dips90++; }
+        for (long[] c : dips) if (c[0] > replaced) { if (c[0] >= now - 30 * 86400L) dips30++; if (c[0] >= now - 90 * 86400L) dips90++; }
         StringBuilder b = new StringBuilder();
 
         b.append("12V BATTERY REPORT\n");
@@ -143,6 +150,7 @@ final class Report {
         b.append("  12V battery:        ").append(pct10 >= 0 ? pct(pct10) : "no reading");
         if (pct10 >= 0 && updated > 0) b.append("  (read ").append(when.format(new Date(updated * 1000))).append(")");
         b.append("\n");
+        if (replaced > 0) b.append("  12V replaced:       ").append(day.format(new Date(replaced * 1000))).append("\n");
         b.append("  HV battery health:  ").append(soh > 0 ? soh + " (100 = new)" : "not available").append("\n");
 
         if (!drives.isEmpty()) {
@@ -205,7 +213,8 @@ final class Report {
         b.append("  car was off (stops of an hour or more), per day: - when it fell, + when it rose;\n");
         b.append("  \"recharged while parked\" counts stops where it rose, i.e. the car topped the 12V up.\n");
         b.append("  Warnings: below ").append(warnPct)
-         .append("% at the\n  start of a drive, a drop of ").append(dropPct).append(" points or more while parked, or a collapse:\n")
+         .append("% at the\n  start of a drive, a drop of ").append(dropPct).append(" points or more while parked, a fall of 8 points\n")
+         .append("  or more within 30 minutes with the car on (not being charged), or a collapse:\n")
          .append("  below ").append(DIP_PCT).append("% after being above it, or a drop of ").append(DIP_DROP).append(" points or more.\n");
         return b.toString();
     }

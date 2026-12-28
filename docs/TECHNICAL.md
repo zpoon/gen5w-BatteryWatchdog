@@ -32,7 +32,8 @@ cars that have it read as before. Both numbers are only ever looked up by name i
 firmware's own `IBCMService$Stub` (the same on every firmware checked) and called only
 when `service list` shows that interface. The status file says which source answered
 (`soc_src`: sensor, bcm, bcm_status) and keeps both body control values raw
-(`bcm_soc_m`, `bcm_soc_status`). A unit that has never had a 12V level from any source
+(`bcm_soc_m`, `bcm_soc_status`). The sensor's own flags at the last reading are there too
+(`sns_state`, `sns_invalid`, `sns_error`, `aux_opt`), and in Diagnostics. A unit that has never had a 12V level from any source
 counts the readings and drives without one (`ever12v`, `no12v`, `no12v_drives`); after
 50 readings over 2 drives the app says the car doesn't report the 12V level, never on a
 unit that once had one.
@@ -60,16 +61,19 @@ status (`boot_mode`, `wakes`, `last_wake`).
 voltages (`22 01 02`/`03`/`04`) about every 5 minutes through the MICOM, and `MicomD` logs
 the answers (`... m => c : ... 62 01 05 ...`). A background reader (`bms_watch`,
 `logcat -v time -s MicomD:D`) takes the numbers from them; nothing is sent to the car.
-Counting from the byte after `62 01 05` (1 = the first): bytes 25-26 big-endian are SOH x10
-(the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level, bytes 28-29 the
-energy left in 2 Wh steps; in `22 01 02`-`04` the cells start at byte 4, 0.02 V each. The
-main loop uses a block only when its battery level matches the car's own (`hv10`) within 2
-points (`bms_check` ok or mismatch), which also turns it off on a car whose answer has
-another layout. The app shows it when the car's own getter has nothing. `bms.csv` keeps one
+Counting from the byte after `62 01 05` (1 = the first), two layouts are read: **a**, bytes
+25-26 big-endian SOH x10 (the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level,
+bytes 28-29 the energy left in 2 Wh steps; and **b**, the same one byte further on (26-27, 32,
+29-30), which a Creta EV's answers fit (#36: 39 of 39 real answers over four days, none fit
+**a**; its SOH matched a service report; the energy bytes are assumed to shift too). In
+`22 01 02`-`04` the cells start at byte 4, 0.02 V each. The main loop uses a layout only when
+its battery level matches the car's own (`hv10`) within 2 points, and skips an answer where
+both match with different health (`bms_check` ok, mismatch or ambiguous; `bms_layout` a or
+b), so a car whose answer has yet another layout gets nothing rather than a wrong number. The app shows it when the car's own getter has nothing. `bms.csv` keeps one
 line every 30 min at most: time, SOH x10, battery level x10, Wh, lowest and highest cell in
 mV, cells. **The same poll reads the VIN (`62 f1 90`): no MicomD line is ever written**, to
-the log, the state files or an export; only the numbers above are. Found by a Creta EV
-owner (not yet checked against an OBD tool); credit to go-micomd's EV6 notes for the
+the log, the state files or an export; only the numbers above are. Layout **b** from a Creta EV owner's
+replay (#36); credit to go-micomd's EV6 notes for the
 diagnosis relay. Off with `bms_diag` = 0.
 
 Outside temperature (context only, never used for decisions) is tried from,
@@ -186,6 +190,19 @@ between drives (QuickBoot), so one service process sees many drives.
   whether the previous drive of 20 min or more ended lower than it started.
   Warnings go to the factory toast (`com.hkmc.intent.action.TOAST`) and to
   `warnings`.
+- **Not charging while on** (`live_check`): 8 points (`live_drop`) down from the
+  highest level of the last 30 minutes (`live_min`) warns during the drive, and again
+  every 15 points further. From one car's log (ICCU failed 2026-11-23: 91 to 70 % in 31
+  minutes; its other 100 stretches awake never reached 8). One step of 8 points or more is
+  taken as the sensor correcting itself. From 3 points down it samples every `early_s`.
+  Under HMG-API the car is known to be READY; with only the ignition it may be in
+  accessory mode, and the text says so. `rundown` (`when lowest last-said times`) drives
+  the follow-up (`rundown_note`): the same car's 12V died a month after the repair with
+  normal readings until the evening before.
+- **Relearning** (`miss_tick`): no 12V level for 10 minutes with the car on, on a car that
+  had one (`ever12v`, or a drive history): state `relearning`, since `gone`. When the level
+  is back (`relearned`) the previous drive is dropped and falls while parked don't warn for
+  a day. `replaced` is the app's **12V battery replaced** button.
 - While the display is on it samples every `interval_s` (300 s), and every
   `early_s` (60 s) during the first `early_min` (15) minutes of a drive, so the
   analysis can measure how quickly the 12V recovers (charge acceptance). That
@@ -220,6 +237,20 @@ yet.
 | `aux_opt` | `get_BAT_AuxBattOpt` | Auxiliary Battery Saver+ setting: whether recharges while parked can happen |
 | `chg_status` | `getChargingStatus` | main battery charging: the 12V is kept up while plugged in |
 
+**The 12V converter** (part of the ICCU; 0.8.2, NEMESIS version only: HMG-API doesn't offer these yet), on the EV
+service (`com.hkmc.micom.hev`, interface `com.hkmc.hev.IHEVService`), read-only through `getHEVStatus(number)`. The
+call's number and each reading's (`HEVManager$HEVFlag`) are looked up by name, never for an override, and called only
+when `service list` shows that interface.
+
+| Column | Reading | What seven logs from Kilowatch show (healthy cars) |
+|---|---|---|
+| `ldc_on` | `CF_LDC_12VCHARGE` | 1 with the car READY (all but one of about 6,100 readings) and while AC charging, else mostly 0 |
+| `ldc_sum` | `LDC_LOADPWRSUMVAL` | the converter's energy this drive, it seems in 10 Wh: one step every 1-2 minutes, starting again with each drive |
+| `ev_rdy` | `EV_RDY` | 1 = READY |
+
+They're only logged and shown in Diagnostics. How they read with a failed ICCU isn't known, so no warning uses them yet.
+The hope: READY with `ldc_on` 0, or `ldc_sum` standing still for minutes, says it sooner than the 12V level falling.
+
 The app saves these numbers in `txn` next to `soc`/`hv`/`soh` (with `ext=1`
 once looked up). A `txn` saved by an older version is looked up again once.
 Diagnostics shows them on the "logged too (by name)" line.
@@ -245,12 +276,12 @@ State and settings: `/data/nemesis/state/battery.watchdog/`
 
 | file | contents |
 |---|---|
-| `log.csv` | `epoch,event,raw_hex,pct10,soh_raw,hv10,temp_c,sns_state,sns_invalid,sns_error,aux_opt,chg_status` (`event` = `start`/`sample`). The last five are raw (see "Extra getters"), empty when not looked up. Older lines have only the first seven. Rotates to `log.old.csv` at `max_lines` (4000). **Settings → Tools → Export to USB** converts it to `readings.csv` and `drives.csv` |
+| `log.csv` | `epoch,event,raw_hex,pct10,soh_raw,hv10,temp_c,sns_state,sns_invalid,sns_error,aux_opt,chg_status[,ldc_on,ldc_sum,ev_rdy]` (the last three only where they're read; `event` = `start`/`sample`). The last five are raw (see "Extra getters"), empty when not looked up. Older lines have only the first seven. Rotates to `log.old.csv` at `max_lines` (4000). **Settings → Tools → Export to USB** converts it to `readings.csv` and `drives.csv` |
 | `sessions` | one line per finished drive: `start_epoch minutes start_pct10 end_pct10` |
 | `warnings` | every warning raised, timestamped |
 | `status` | latest state, read by the app |
 | `sess_start`, `last` | first and most recent sample of the current drive |
-| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `bms_diag` (0 = don't read the battery controller's diagnosis), `low_again` (points further down before "12V battery low" pops up again, default 5; state in `low_warned`), `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
+| one-value files | settings: `enabled`, `warn_pct`, `drop_pct`, `interval_s`, `toast_start`, and optional `live_drop`, `live_min`, `bms_diag` (0 = don't read the battery controller's diagnosis), `low_again` (points further down before "12V battery low" pops up again, default 5; state in `low_warned`), `min_off_s`, `poll_s`, `gap_s`, `settle_s`, `max_lines`, `early_s`, `early_min` |
 
 `pct10` and `hv10` are tenths of a percent (`725` = 72.5 %).
 

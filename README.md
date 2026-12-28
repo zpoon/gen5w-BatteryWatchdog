@@ -37,11 +37,20 @@ helps just as much.
   - it **dropped a lot while parked** (default: 15 points or more),
   - it **didn't recover during your last drive** (a drive of 20+ minutes that
     ended lower than it started).
+  - it **isn't being charged while the car is on**: fell 8 points or more within
+    30 minutes. The part that charges it (the ICCU) may have failed. This one
+    comes up right away, during the drive, while you can still park somewhere
+    safe. Once it charges again, a reminder says to have the 12V
+    tested: being run down can damage it even if it reads fine.
   - it **collapsed while parked**: fell below 20 %, or by 50 points or more.
     A second collapse within 30 days gets a stronger warning to have the
     battery tested. A failing 12V has shown up exactly like this: deep drops
     while parked, each looking fine again after the next drive, in the weeks
     before it died.
+- **After a battery replacement:** says the 12V sensor is relearning (usually 4
+  hours to a day) instead of just showing no reading, and doesn't compare the new
+  battery with the old one. Tap **Settings → Tools → 12V battery replaced** too,
+  so the old one's collapses stop counting.
 - **Parked change:** how long the car sat before this drive, how much the 12V
   changed in that time, and the rate per day.
 - **Drives are the car switched on**, not the screen: the head unit wakes
@@ -55,6 +64,8 @@ helps just as much.
   lowers 12V readings.
 - **HV battery health (SOH)** in a color-coded box (display only).
 - **History chart** of recent readings, with the start of each drive marked.
+- **12V converter readings** (NEMESIS version): whether the car says it's charging
+  the 12V, and how much. Logged and shown in Diagnostics; no warning uses them yet.
 - **Export to USB:** your readings, drives and warnings as spreadsheet-ready
   CSV files, plus a zip ready to share (optionally with the dates hidden).
 - **Built-in diagnostics** for troubleshooting.
@@ -312,8 +323,11 @@ charge estimate; the head unit doesn't expose the 12V voltage.
 
 - **The 12V not being charged while driving**, for example a failing ICCU (the
   unit that charges the 12V on E-GMP cars). The 12V should hold or rise while
-  the car is on, so a drive of 20+ minutes that ends lower is flagged. This is
-  observed directly, while the head unit is on.
+  the car is on, so a fall of 8 points within 30 minutes is flagged at once, and a
+  drive of 20+ minutes that ends lower at the next start. This is observed
+  directly, while the head unit is on. In a log from a car whose ICCU failed, the
+  12V went from 91 to 70 % in 31 minutes; this check would have warned after 8. In
+  accessory mode (not READY) nothing charges the 12V, so a fall is normal then.
 - **A large drain while parked**, such as a module that doesn't sleep or an
   accessory left on, if it's big enough to show up between drives.
 - **A low 12V when you start the car.**
@@ -336,7 +350,8 @@ the battery terminals. These measure voltage continuously, including while
 parked, and report to a phone app. Keep paying attention to the car's own
 warnings, and have the 12V battery tested if you're unsure.
 
-The thresholds (60 % low, 15-point parked drop, 20-minute drive) are starting
+The thresholds (60 % low, 15-point parked drop, 20-minute drive, 8 points in 30
+minutes) are starting
 points, not values from Hyundai. Adjust them as you learn your car's normal
 pattern.
 
@@ -373,6 +388,11 @@ The app shows **Paused**: your firmware couldn't be verified; see [Safety](#safe
 As an HMG-API mod, it says HMG-API's reason instead (for example, no 12V reading
 for this car yet).
 
+The app shows **Relearning**: the car gave a 12V level before and doesn't now.
+After the 12V battery was replaced, disconnected or went flat, its sensor needs
+about 4 hours to a day. If that didn't happen, or it lasts over two days, have the
+12V battery and its sensor checked.
+
 The app shows **Waiting…** and no reading:
 
 1. Open **Settings → Tools → Diagnostics**. The first line is the service status; it
@@ -385,10 +405,33 @@ The app shows **Waiting…** and no reading:
 As an HMG-API mod, Diagnostics also lists what HMG-API reads from the car right
 now, and the mod's log is in the HMG-API app (tap the mod).
 
+### No 12V reading
+
+The app says **No reading** for the 12V but still shows the main battery: the app
+works, but the car isn't giving it a 12V level. Some cars never do. If yours used to,
+or you recently worked on the 12V battery or fitted or removed a monitor such as a BM2,
+the car's own battery sensor may have lost its connection. It's normally a small box on
+the 12V battery's negative (−) terminal, with a thin plug.
+
+1. Turn the car fully on (READY), wait a minute, then tap **Settings → Tools → Read sensor now**.
+2. Turn the car off. Check that the sensor's plug is pushed fully in and that the terminal
+   clamp is snug. Don't overtighten it: that can damage the sensor.
+3. Check the sensor's fuse. Hyundai's 2022 Ioniq 5 manual (UK) lists it as **AMS**, 10A, in the
+   motor compartment fuse box. Other cars may differ, so go by the diagram in yours.
+4. Turn the car on and off once, then leave it locked with the hood closed for about
+   4 hours. The sensor can need that long to settle after it was disconnected. Then try step 1 again.
+
+Still nothing? Ask a dealer to check for a 12V battery sensor fault. If you're not
+comfortable working around the battery, let a shop do steps 2 and 3.
+
+### Service not starting
+
 If Diagnostics or NEMESIS's own log shows `giving up on battery.watchdog/...`,
 see [docs/TECHNICAL.md](docs/TECHNICAL.md#nemesis-giving-up).
 
-When reporting a problem, include your car, model year, head-unit firmware
+### Reporting a problem
+
+Include your car, model year, head-unit firmware
 and a photo of the top of Diagnostics.
 
 ## Uninstall

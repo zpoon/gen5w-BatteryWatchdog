@@ -17,6 +17,10 @@ public class ResolverTest {
         check(m, "getXEV_Bms_GDS_SOH", 214);
         check(m, "reqResetSignals", 132);
         check(m, "bigOne", 70000);
+        // the EV service's reading numbers: constants by their own names
+        Map<String, Integer> fl = TxnResolver.constants(dex, "Lcom/hkmc/hev/HEVManager$HEVFlag;");
+        check(fl, "CF_LDC_12VCHARGE", 59); check(fl, "LDC_LOADPWRSUMVAL", 73); check(fl, "EV_RDY", 44);
+        if (!TxnResolver.transactions(dex, "Lcom/hkmc/hev/HEVManager$HEVFlag;").isEmpty()) throw new AssertionError("constants aren't transactions");
         // same dex wrapped in an ODEX ("dey\n") header
         byte[] odex = new byte[40 + dex.length];
         odex[0] = 'd'; odex[1] = 'e'; odex[2] = 'y'; odex[3] = '\n';
