@@ -42,7 +42,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
 
     static final String NEM_STATE = "/data/nemesis/state/battery.watchdog";
-    static String STATE = NEM_STATE;
+    private String STATE;
     static final String NEM = "/system/xbin/nemesis";
 
     // ---- HMG-API mode ----------------------------------------------------------
@@ -53,22 +53,30 @@ public class MainActivity extends Activity {
     static final String HM_SVC = "watch";
     static final String HM_READINGS = "battery12v.soc hv.soc hv.health hv.ready charging outside_temp"
             + " battery12v.sensor_state battery12v.sensor_invalid battery12v.sensor_error battery12v.saver";
-    static String HM_MOD = null;
-    static boolean hm() { return HM_MOD != null; }
+    private String HM_MOD;
+    private boolean hm() { return HM_MOD != null; }
 
-    static void detectMode() {
-        HM_MOD = null; STATE = NEM_STATE;
-        if (!new File(HMGAPID).exists()) return;
+    // The activity and panel worker may read history at the same time. A probe
+    // must never change the other reader's mode or service directory.
+    static String hmgMod() {
+        if (!new File(HMGAPID).exists()) return null;
         try {
             Process p = Runtime.getRuntime().exec(new String[] { HMGAPID, "whoami" });
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String id = r.readLine();
-            if (p.waitFor() != 0 || id == null) return;
+            if (p.waitFor() != 0 || id == null) return null;
             id = id.trim();
-            if (!id.matches("[a-z0-9][a-z0-9._-]{0,63}") || "root".equals(id)) return;
-            HM_MOD = id;
-            STATE = "/data/hmgapi/run/" + id + "/" + HM_SVC;
-        } catch (Exception e) { HM_MOD = null; STATE = NEM_STATE; }
+            return id.matches("[a-z0-9][a-z0-9._-]{0,63}") && !"root".equals(id) ? id : null;
+        } catch (Exception e) { return null; }
+    }
+
+    private void detectMode() {
+        HM_MOD = hmgMod();
+        STATE = hm() ? hmgDir(HM_MOD) : NEM_STATE;
+    }
+
+    static String hmgDir(String id) {
+        return id == null ? null : "/data/hmgapi/run/" + id + "/" + HM_SVC;
     }
 
     /** `hmgapid <args>` as this app (HMG-API mode only) */
@@ -569,7 +577,7 @@ public class MainActivity extends Activity {
     void refreshData() {
         // the split-screen panel page (HMG-API) redraws too, so it never lags the app
         // when both are on screen, whatever happens to the monitor's own refresh
-        if (hm()) PanelWidget.refresh(this);
+        if (hm()) PanelWidget.refresh(this, STATE);
         String status = runRoot("cat " + STATE + "/status 2>/dev/null");
         String state = kv(status, "state"), pct = kv(status, "pct10"), soh = kv(status, "soh_raw");
         String upd = kv(status, "updated"), warn = kv(status, "warn");
