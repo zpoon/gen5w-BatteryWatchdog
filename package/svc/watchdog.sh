@@ -820,34 +820,55 @@ tally12() {   # [drive]
     fi
 }
 
-# ---- the 12V falls while the car is on: it isn't being charged ------------------
-# With the car on (READY), the ICCU holds the 12V up from the main battery. On a 2023
-# car whose ICCU failed, the 12V went from 91 to 70 % in 31 minutes; in that log's 100
-# other stretches awake it never fell 8 points within 30 minutes. So LIVE_DROP points
-# within LIVE_MIN minutes warns at once, while the car can still be parked somewhere
-# safe, and again every 15 points further down. One jump of 8 points or more between two
-# readings is the sensor correcting itself (seen: 81 to 74 in a minute): it starts over
-# from there and reads every minute for a while, so a real fall still shows.
-# The ignition can be on without READY (accessory mode), and then nothing charges the 12V
-# and that's normal: only HMG-API's hv.ready is sure, so the text says so otherwise.
-LIVE=""; LIVE_LAST=0; LIVE_WARNED=""; FAST_T=0
-live_reset() { LIVE=""; LIVE_LAST=0; LIVE_WARNED=""; FAST_T=0; }
+# ---- the 12V falls while the car is READY: it isn't being charged ---------------
+# With the car READY, the ICCU holds the 12V up from the main battery. On a 2023 car whose
+# ICCU failed, the 12V went from 91 to 70 % in 31 minutes. This pops up while someone is
+# driving, so it must never come by mistake: any doubt means no pop-up. All of this has to
+# hold for it:
+#   - the car says READY at every reading it looks at. In accessory mode nothing charges the
+#     12V and a fall is normal; a car that doesn't say whether it's READY gets no pop-up
+#   - LIVE_DROP points down within LIVE_MIN minutes, over LIVE_S seconds at least, all from
+#     the same source and with no long gap between readings
+#   - a steady fall: LIVE_REST points of it still there without its largest step. The sensor
+#     corrects itself in one step (seen on healthy cars, READY: 7, 14 and 17 points)
+#   - the 12V converter's energy total stood still, where the car gives it (NEMESIS version).
+#     On healthy cars it went up in every 5 minutes of four logs, by 20 Wh or more: still
+#     rising, the 12V is being charged, whatever the sensor says
+#   - the same at two readings in a row
+# Then once, and again only 15 points further down.
+LIVE_REST=5; LIVE_S=${BWD_LIVE_S:-300}
+LIVE=""; LIVE_LAST=0; LIVE_T=0; LIVE_SRC=""; LIVE_SEEN=""; LIVE_WARNED=""; LIVE_NOTED=""; FAST_T=0
+live_clear() { LIVE=""; LIVE_LAST=0; LIVE_T=0; LIVE_SRC=""; LIVE_SEEN=""; }   # look afresh from the next reading
+live_reset() { live_clear; LIVE_WARNED=""; LIVE_NOTED=""; FAST_T=0; }           # a new drive
 live_check() {   # after a reading with the car on
-    [ "$S_PCT10" -gt 0 ] || return 0
+    [ "$S_PCT10" -gt 0 ] || { LIVE_SEEN=""; return 0; }
     _t=$(now)
+    if [ -n "$HMGAPI" ]; then _rdy=$HM_READY; _ldc=""; else _rdy=$X_RDY; _ldc=$X_LDC_SUM; fi
+    [ "$_rdy" = 1 ] || { live_clear; return 0; }
+    case "$_ldc" in *[!0-9]*|??????*) _ldc="";; esac   # no value: ffffffff
+    [ -n "$_ldc" ] && [ "$_ldc" -ge 65535 ] && _ldc=""
+    if [ "$LIVE_T" -gt 0 ]; then
+        _g=$((_t - LIVE_T))
+        { [ "$_g" -lt 0 ] || [ "$_g" -gt $((INTERVAL + 300)) ] || [ "$S_SRC" != "$LIVE_SRC" ]; } && live_clear
+    fi
     if [ "$LIVE_LAST" -gt 0 ] && [ $((LIVE_LAST - S_PCT10)) -ge 80 ]; then
         log "12V jumped $(fmt10 "$LIVE_LAST")% -> $(fmt10 "$S_PCT10")% between two readings: the sensor correcting itself or a fall, so it reads more often now"
-        LIVE=""; FAST_T=$((_t + 1800))
+        live_clear; FAST_T=$((_t + 1800))
     fi
-    _keep=""; _hi=0; _ht=$_t
-    for _e in $LIVE; do
-        _et=${_e%%:*}; _ev=${_e#*:}
-        [ $((_t - _et)) -le $((LIVE_MIN * 60)) ] && [ "$_t" -ge "$_et" ] || continue
+    LIVE_LAST=$S_PCT10; LIVE_T=$_t; LIVE_SRC=$S_SRC
+    # the highest level in the window (_hi at _ht, the converter's total then _hl), and the
+    # largest single step down since
+    _keep=""; _hi=0; _ht=$_t; _hl=""; _p=0; _big=0
+    for _e in $LIVE "$_t:$S_PCT10:$_ldc"; do
+        _et=${_e%%:*}; _r=${_e#*:}; _ev=${_r%%:*}; _el=${_r#*:}
+        [ $((_t - _et)) -le $((LIVE_MIN * 60)) ] || continue
         _keep="$_keep $_e"
-        [ "$_ev" -ge "$_hi" ] && { _hi=$_ev; _ht=$_et; }
+        if [ "$_ev" -ge "$_hi" ]; then _hi=$_ev; _ht=$_et; _hl=$_el; _big=0
+        elif [ $((_p - _ev)) -gt "$_big" ]; then _big=$((_p - _ev)); fi
+        _p=$_ev
     done
-    LIVE="$_keep $_t:$S_PCT10"; LIVE_LAST=$S_PCT10
-    _d=$((_hi - S_PCT10))
+    LIVE=$_keep
+    _d=$((_hi - S_PCT10)); _dt=$((_t - _ht))
     [ "$_d" -ge 30 ] && [ "$FAST_T" -lt $((_t + 600)) ] && FAST_T=$((_t + 600))
     if [ -n "$LIVE_WARNED" ]; then
         # keep the lowest level for the follow-up after the repair
@@ -856,14 +877,24 @@ live_check() {   # after a reading with the car on
         [ -n "$_rt" ] && [ "$S_PCT10" -lt "$_rl" ] 2>/dev/null && put "$STATE/rundown" "$_rt $S_PCT10 0 0"
         [ "$S_PCT10" -le $((LIVE_WARNED - 150)) ] || return 0
     fi
-    [ "$_d" -ge $((LIVE_DROP * 10)) ] || return 0
+    { [ "$_d" -ge $((LIVE_DROP * 10)) ] && [ "$_dt" -ge "$LIVE_S" ]; } || { LIVE_SEEN=""; return 0; }
+    _why=""
+    if [ $((_d - _big)) -lt $((LIVE_REST * 10)) ]; then _why="mostly one step of $(fmt10 "$_big"), the sensor correcting itself"
+    elif [ -n "$_ldc" ] && [ -n "$_hl" ]; then
+        if [ "$_ldc" -lt "$_hl" ]; then live_clear; return 0; fi   # its total started again: another start of the car
+        [ $(((_ldc - _hl) * 300)) -gt "$_dt" ] && _why="the converter gave $(((_ldc - _hl) * 10)) Wh meanwhile, so the 12V is being charged"
+    fi
+    if [ -n "$_why" ]; then
+        LIVE_SEEN=""
+        [ -n "$LIVE_NOTED" ] || log "12V fell $(fmt10 "$_hi")% -> $(fmt10 "$S_PCT10")% in $((_dt / 60)) min while READY, no pop-up: $_why"
+        LIVE_NOTED=1; return 0
+    fi
+    [ -n "$LIVE_SEEN" ] || { LIVE_SEEN=1; return 0; }
     [ -z "$LIVE_WARNED" ] && put "$STATE/rundown" "$_t $S_PCT10 0 0"
-    LIVE_WARNED=$S_PCT10
-    _m=$(( (_t - _ht) / 60 )); [ "$_m" -lt 1 ] && _m=1
-    WARN_TEXT="12V isn't being charged: $(fmt10 "$_hi")% -> $(fmt10 "$S_PCT10")% in $_m min"
-    if [ -n "$HMGAPI" ] && [ "$HM_READY" = 1 ]; then WARN_TEXT="$WARN_TEXT. The ICCU may have failed: park somewhere safe and have it checked"
-    else WARN_TEXT="$WARN_TEXT. Normal in accessory mode; if the car is READY, the ICCU may have failed: park somewhere safe and have it checked"; fi
-    log "WARN $WARN_TEXT"; echo "$_t $WARN_TEXT" >> "$STATE/warnings"; toast "$WARN_TEXT"
+    LIVE_WARNED=$S_PCT10; LIVE_SEEN=""
+    _m=$((_dt / 60)); [ "$_m" -lt 1 ] && _m=1
+    WARN_TEXT="12V isn't being charged: $(fmt10 "$_hi")% -> $(fmt10 "$S_PCT10")% in $_m min. Park somewhere safe and have the ICCU checked"
+    log "WARN $WARN_TEXT${_ldc:+ (converter total $_hl -> $_ldc)}"; echo "$_t $WARN_TEXT" >> "$STATE/warnings"; toast "$WARN_TEXT"
 }
 
 # The follow-up: a 12V that was run down when it stopped charging can look fine once the
@@ -1239,7 +1270,7 @@ while :; do
             [ -n "$GONE" ] && { write_status relearning; panel_refresh; }
         fi
     fi
-    [ "$DISP" = off ] && MISS_U=""
+    [ "$DISP" = off ] && { MISS_U=""; live_clear; }   # switched off, also for a short stop: nothing is compared across it
 
     # the head unit awake with the car off (it wakes itself while parked, or for a door,
     # a remote command, a charge): one reading, logged as "wake", never a drive

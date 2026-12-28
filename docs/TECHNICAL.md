@@ -190,13 +190,19 @@ between drives (QuickBoot), so one service process sees many drives.
   whether the previous drive of 20 min or more ended lower than it started.
   Warnings go to the factory toast (`com.hkmc.intent.action.TOAST`) and to
   `warnings`.
-- **Not charging while on** (`live_check`): 8 points (`live_drop`) down from the
-  highest level of the last 30 minutes (`live_min`) warns during the drive, and again
-  every 15 points further. From one car's log (ICCU failed 2026-11-23: 91 to 70 % in 31
-  minutes; its other 100 stretches awake never reached 8). One step of 8 points or more is
-  taken as the sensor correcting itself. From 3 points down it samples every `early_s`.
-  Under HMG-API the car is known to be READY; with only the ignition it may be in
-  accessory mode, and the text says so. `rundown` (`when lowest last-said times`) drives
+- **Not charging while READY** (`live_check`): this one pops up during a drive, so any
+  doubt means no pop-up. All of it has to hold: the car says READY at every reading looked
+  at (`X_RDY`, or `hv.ready` under HMG-API; not known means no pop-up); 8 points
+  (`live_drop`) down from the highest level of the last 30 minutes (`live_min`), over 5
+  minutes or more; 5 of them left without the largest single step, as the sensor corrects
+  itself in one step (7, 14 and 17 points on healthy cars); the converter's energy total
+  (`ldc_sum`) rose by less than 120 W on average, where it's read (healthy cars: 240 W or
+  more in every 5 minutes of four logs); and the same at the next reading. The display
+  going off, another source for the level, a long gap or no READY starts it over. Again
+  only 15 points further down. A fall it kept quiet about while READY is in the monitor's
+  log with the reason. From one car's log (ICCU failed 2026-11-23: 91 to 70 % in 31 minutes;
+  this comes after 9); not known: what a failed converter's total does. From 3 points down
+  it samples every `early_s`. `rundown` (`when lowest last-said times`) drives
   the follow-up (`rundown_note`): the same car's 12V died a month after the repair with
   normal readings until the evening before.
 - **Relearning** (`miss_tick`): no 12V level for 10 minutes with the car on, on a car that
