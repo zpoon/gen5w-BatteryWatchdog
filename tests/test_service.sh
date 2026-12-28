@@ -489,6 +489,7 @@ t_Q() {
     line=$(grep ',sample,' "$T/state/log.csv" | head -n 1)
     case "$line" in *,2,0,1,1,3) ;; *) fail "Q: expected the extras at the end of the line, got: $line";; esac
     for n in 140 141 142 225 86; do grep -q "^$n\$" "$T/calls" || fail "Q: txn $n not called"; done
+    for f in sns_state=2 sns_invalid=0 sns_error=1 aux_opt=1; do grep -q "^$f\$" "$T/state/status" || fail "Q: $f in the status, for Diagnostics"; done
     rm -rf "$T"; echo "  Q extra getters logged: ok"
 }
 

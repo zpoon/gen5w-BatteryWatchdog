@@ -385,10 +385,33 @@ The app shows **Waiting…** and no reading:
 As an HMG-API mod, Diagnostics also lists what HMG-API reads from the car right
 now, and the mod's log is in the HMG-API app (tap the mod).
 
+### No 12V reading
+
+The app says **No reading** for the 12V but still shows the main battery: the app
+works, but the car isn't giving it a 12V level. Some cars never do. If yours used to,
+or you recently worked on the 12V battery or fitted or removed a monitor such as a BM2,
+the car's own battery sensor may have lost its connection. It's normally a small box on
+the 12V battery's negative (−) terminal, with a thin plug.
+
+1. Turn the car fully on (READY), wait a minute, then tap **Settings → Tools → Read sensor now**.
+2. Turn the car off. Check that the sensor's plug is pushed fully in and that the terminal
+   clamp is snug. Don't overtighten it: that can damage the sensor.
+3. Check the sensor's fuse. Hyundai's 2022 Ioniq 5 manual (UK) lists it as **AMS**, 10A, in the
+   motor compartment fuse box. Other cars may differ, so go by the diagram in yours.
+4. Turn the car on and off once, then leave it locked with the hood closed for about
+   4 hours. The sensor can need that long to settle after it was disconnected. Then try step 1 again.
+
+Still nothing? Ask a dealer to check for a 12V battery sensor fault. If you're not
+comfortable working around the battery, let a shop do steps 2 and 3.
+
+### Service not starting
+
 If Diagnostics or NEMESIS's own log shows `giving up on battery.watchdog/...`,
 see [docs/TECHNICAL.md](docs/TECHNICAL.md#nemesis-giving-up).
 
-When reporting a problem, include your car, model year, head-unit firmware
+### Reporting a problem
+
+Include your car, model year, head-unit firmware
 and a photo of the top of Diagnostics.
 
 ## Uninstall

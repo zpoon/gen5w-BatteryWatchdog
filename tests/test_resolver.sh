@@ -12,6 +12,10 @@ javac --release 8 -d "$W/fx" $(find "$ROOT/tests/resolver/fixture" -name '*.java
 javac -d "$W/rt" "$ROOT/app/src/com/nemesis/batterywatchdog/TxnResolver.java" "$ROOT/tests/resolver/ResolverTest.java"
 java -cp "$W/rt" ResolverTest "$W/fixture.dex"
 
+# what "Read sensor now" says about an answer
+javac -d "$W/rt" "$ROOT/app/src/com/nemesis/batterywatchdog/Reading.java" "$ROOT/tests/resolver/ReadingTest.java"
+java -cp "$W/rt" com.nemesis.batterywatchdog.ReadingTest
+
 # tools/check_firmware.py on a fake odex-dump folder holding the fixture
 D="$W/dump"; mkdir -p "$D/framework"
 cp "$W/fixture.dex" "$D/framework/telematics.dex"

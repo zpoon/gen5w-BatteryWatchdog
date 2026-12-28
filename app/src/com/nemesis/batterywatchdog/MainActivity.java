@@ -903,16 +903,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (txSoc <= 0) { rawLabel.setText("Not verified on this firmware, so nothing was read."); return; }
-        String r = runRoot("service call tm_hscan_service " + txSoc).trim();
-        String shown = r;
-        int i = r.indexOf("Parcel(");
-        if (i >= 0) {
-            String[] w = r.substring(i + 7).trim().split("\\s+");
-            if (w.length >= 2 && "00000000".equals(w[0])) {
-                try { shown = "Sensor now: " + Long.parseLong(w[1], 16) + "%   (raw " + w[1] + ")"; } catch (Exception e) { }
-            }
-        }
-        rawLabel.setText(shown);
+        rawLabel.setText(Reading.say(runRoot("service call tm_hscan_service " + txSoc).trim()));
     }
 
     // ---- firmware verification ------------------------------------------------
@@ -1276,6 +1267,10 @@ public class MainActivity extends Activity {
             .append("  (sensor raw ").append(kv(st12, "raw")).append(", body control ").append(kv(st12, "bcm_soc_m"))
             .append(", body bus ").append(kv(st12, "bcm_soc_status")).append(")")
             .append(notReported(st12) ? "  this car doesn't report the 12V level" : "").append("\n");
+        d.append("12V sensor flags at the last reading: state ").append(Reading.flag(kv(st12, "sns_state")))
+            .append(", invalid ").append(Reading.flag(kv(st12, "sns_invalid")))
+            .append(", error ").append(Reading.flag(kv(st12, "sns_error")))
+            .append(", battery saver option ").append(Reading.flag(kv(st12, "aux_opt"))).append("\n");
         String lw = kv(st12, "last_wake");
         d.append("drives from: ").append(kv(st12, "car_on_src").length() > 0 ? kv(st12, "car_on_src") : "screen")
             .append("  last start reason: ").append(kv(st12, "boot_mode").length() > 0 ? kv(st12, "boot_mode") : "unknown")

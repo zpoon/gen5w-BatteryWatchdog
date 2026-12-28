@@ -32,7 +32,8 @@ cars that have it read as before. Both numbers are only ever looked up by name i
 firmware's own `IBCMService$Stub` (the same on every firmware checked) and called only
 when `service list` shows that interface. The status file says which source answered
 (`soc_src`: sensor, bcm, bcm_status) and keeps both body control values raw
-(`bcm_soc_m`, `bcm_soc_status`). A unit that has never had a 12V level from any source
+(`bcm_soc_m`, `bcm_soc_status`). The sensor's own flags at the last reading are there too
+(`sns_state`, `sns_invalid`, `sns_error`, `aux_opt`), and in Diagnostics. A unit that has never had a 12V level from any source
 counts the readings and drives without one (`ever12v`, `no12v`, `no12v_drives`); after
 50 readings over 2 drives the app says the car doesn't report the 12V level, never on a
 unit that once had one.
