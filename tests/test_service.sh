@@ -763,9 +763,9 @@ t_O2() {
 t_L1() {
     T=$(mktemp -d); hm_setup "$T"; echo 91 > "$T/hm/battery12v.soc"
     ( for v in 89 87 85 84 83 82 80 79; do sleep 2; echo $v > "$T/hm/battery12v.soc"; done ) &
-    BWD_TEST_INTERVAL=1 hm_run "$T" 26; wait
+    BWD_LIVE_S=3 BWD_TEST_INTERVAL=1 hm_run "$T" 26; wait
     [ "$(grep -c "isn't being charged" "$T/toasts")" -eq 1 ] || fail "L1: expected one warning: $(cat "$T/toasts" 2>/dev/null)"
-    grep -q "12V isn't being charged: 91.0% -> 83.0% in 1 min. The ICCU may have failed: park somewhere safe" "$T/toasts" || fail "L1: wrong text: $(cat "$T/toasts")"
+    grep -q "12V isn't being charged: 91.0% -> 8[23].0% in 1 min. Park somewhere safe and have the ICCU checked$" "$T/toasts" || fail "L1: wrong text: $(cat "$T/toasts")"
     grep -q "^warn=12V isn't being charged" "$T/state/status" || fail "L1: the app should show it"
     read -r a b c d < "$T/state/rundown"; [ "$b $c $d" = "790 0 0" ] || fail "L1: rundown should keep the lowest level: $b $c $d"
     # ten days later, charging again
@@ -781,41 +781,79 @@ t_L1() {
     rm -rf "$T"; echo "  L1 not charging while on, and the follow-up: ok"
 }
 
-# L2: no false alarm: the sensor jumping once, a slow fall, and the ignition only (accessory
-# mode possible) says so
+# L2: no pop-up in the whole monitor: the sensor jumping once; the same fall as in L1 when
+# the car isn't READY (accessory mode), and when it doesn't say
 t_L2() {
     T=$(mktemp -d); hm_setup "$T"; echo 91 > "$T/hm/battery12v.soc"
     ( sleep 3; echo 81 > "$T/hm/battery12v.soc"; for v in 80 79 78 77; do sleep 2; echo $v > "$T/hm/battery12v.soc"; done ) &
-    BWD_TEST_INTERVAL=1 hm_run "$T" 16; wait
+    BWD_LIVE_S=3 BWD_TEST_INTERVAL=1 hm_run "$T" 16; wait
     grep -q "being charged" "$T/toasts" 2>/dev/null && fail "L2: warned about one jump: $(cat "$T/toasts")"
     grep -q 'jumped 91.0% -> 81.0%' "$T/out" || fail "L2: should log the jump"
     rm -rf "$T"
-    T=$(mktemp -d); hm_setup "$T"; rm "$T/hm/hv.ready"; echo 91 > "$T/hm/battery12v.soc"
-    ( for v in 88 85 82; do sleep 2; echo $v > "$T/hm/battery12v.soc"; done ) &
-    BWD_TEST_INTERVAL=1 hm_run "$T" 12; wait
-    grep -q "Normal in accessory mode; if the car is READY, the ICCU may have failed" "$T/toasts" || fail "L2: without READY it should say so: $(cat "$T/toasts" 2>/dev/null)"
-    rm -rf "$T"; echo "  L2 jumps and accessory mode: ok"
+    for rdy in 0 -; do
+        T=$(mktemp -d); hm_setup "$T"; echo $rdy > "$T/hm/hv.ready"; echo 91 > "$T/hm/battery12v.soc"
+        ( for v in 89 87 85 83 81 79; do sleep 2; echo $v > "$T/hm/battery12v.soc"; done ) &
+        BWD_LIVE_S=3 BWD_TEST_INTERVAL=1 hm_run "$T" 18; wait
+        grep -q "being charged" "$T/toasts" 2>/dev/null && fail "L2: warned with READY '$rdy': $(cat "$T/toasts")"
+        rm -rf "$T"
+    done
+    echo "  L2 no pop-up for a jump, or without READY: ok"
 }
 
-# L3: the log of the car this comes from (2023, ICCU failed 2026-11-23), minute by minute:
-# warns at 83 %, eight minutes in
-t_L3() {
-    T=$(mktemp -d); mkdir -p "$T"
-    sed -n '/^LIVE=""; LIVE_LAST/,/^# The follow-up/p' "$ROOT/package/svc/watchdog.sh" > "$T/f.sh"
+# L3: the trigger by itself, on readings minute by minute: <s>:<12V %>[:<READY>[:<converter
+# total>[:<source>]]]; "off" is the display going off. First the log of the car this comes
+# from (2023, ICCU failed 2026-11-23), then everything that must stay quiet
+live() {   # hmgapi(1/"") readings... -> the pop-ups, each with its time
+    _h=$1; shift
     cat > "$T/r.sh" <<EOT
-STATE=$T; LIVE_DROP=8; LIVE_MIN=30; HMGAPI=1; HM_READY=1; WARN_TEXT=""
+STATE=$T; LIVE_DROP=8; LIVE_MIN=30; INTERVAL=300; HMGAPI=$_h; HM_READY=""; X_RDY=""; X_LDC_SUM=""; WARN_TEXT=""
 fmt10() { echo "\$((\$1 / 10)).\$((\$1 % 10))"; }
 put() { _f=\$1; shift; echo "\$*" > "\$_f"; }
-log() { :; }; toast() { echo "\$N \$1"; }; now() { echo "\$N"; }
+log() { echo "\$1" >> "$T/live.log"; }; toast() { echo "\$N \$1"; }; now() { echo "\$N"; }
 . "$T/f.sh"
-for x in 0:91 65:89 132:89 197:89 261:87 327:85 394:84 461:83 528:82 594:81 661:79 728:78 794:77 858:77 1163:75 1714:72 1776:71 1845:70; do
-    N=\$((1000000 + \${x%%:*})); S_PCT10=\$((\${x#*:} * 10)); live_check
+for x in $*; do
+    [ "\$x" = off ] && { live_clear; continue; }
+    IFS=:; set -- \$x; unset IFS
+    N=\$((1000000 + \$1)); S_PCT10=\$((\$2 * 10)); HM_READY=\${3-1}; X_RDY=\${3-1}; X_LDC_SUM=\$4; S_SRC=\${5:-sensor}
+    live_check
 done
 EOT
-    "$SH" "$T/r.sh" > "$T/toasts" 2>&1
-    [ "$(wc -l < "$T/toasts")" -eq 1 ] || fail "L3: expected one warning: $(cat "$T/toasts")"
-    grep -q "^1000461 12V isn't being charged: 91.0% -> 83.0% in 7 min" "$T/toasts" || fail "L3: expected it at 83 %: $(cat "$T/toasts")"
-    rm -rf "$T"; echo "  L3 the failed ICCU's own readings: warned after 8 minutes: ok"
+    : > "$T/live.log"; "$SH" "$T/r.sh" 2>&1
+}
+t_L3() {
+    T=$(mktemp -d)
+    sed -n '/^LIVE_REST=/,/^# The follow-up/p' "$ROOT/package/svc/watchdog.sh" > "$T/f.sh"
+    r="0:91 65:89 132:89 197:89 261:87 327:85 394:84 461:83 528:82 594:81 661:79 728:78 794:77 858:77 1163:75 1714:72 1776:71 1845:70"
+    o=$(live 1 $r)
+    [ "$o" = "1000528 12V isn't being charged: 91.0% -> 82.0% in 8 min. Park somewhere safe and have the ICCU checked" ] || fail "L3: the failed ICCU: $o"
+    # the same with the converter's total standing still, or up one step as it stopped
+    f=""; for x in $r; do f="$f $x:1:40"; done
+    live "" $f | grep -q "^1000528 " || fail "L3: a converter that stopped: $(live "" $f)"
+    f=""; n=40; for x in $r; do f="$f $x:1:$n"; n=41; done
+    live "" $f | grep -q "^1000[56]" || fail "L3: a converter that stopped just after: $(live "" $f)"
+    quiet() { _w=$1; shift; o=$(live "$@"); [ -z "$o" ] || fail "L3: $_w: $o"; }
+    # the converter still giving energy, at the lowest rate healthy cars showed (3 steps in 8 minutes)
+    f=""; for x in $r; do f="$f $x:1:$((40 + ${x%%:*} / 160))"; done
+    quiet "the converter is working" "" $f; grep -q "converter gave" "$T/live.log" || fail "L3: it should be logged"
+    # not READY, or not known, in either version
+    f=""; g=""; for x in $r; do f="$f $x:0"; g="$g $x:-"; done
+    quiet "accessory mode" 1 $f; quiet "READY unknown" 1 $g; quiet "accessory mode, NEMESIS" "" $f; quiet "READY unknown, NEMESIS" "" $g
+    # it fell in accessory mode, then the car goes READY and drives off
+    quiet "fell before READY" 1 0:91:0 60:88:0 120:85:0 180:82:0 240:81 300:81 600:81 900:82
+    # sensor corrections seen on healthy cars (81 to 74, 100 to 83, 97 to 83), then creeping down
+    quiet "7 in a step" 1 0:81 60:81 120:74 180:74 480:73 540:73 600:72 660:72
+    quiet "17 in a step" 1 0:100 60:100 120:83 180:83 480:82 780:81
+    quiet "14 in a step" 1 0:97 60:97 120:83 180:82 480:81 780:80
+    # a wrong reading or two, another source's scale, a short stop, a long gap, too quick
+    quiet "one wrong reading" 1 0:91 60:91 360:90 420:70 480:91 540:90
+    quiet "another source" "" 0:91:1::sensor 300:89:1::sensor 360:85:1::bcm 420:82:1::bcm 480:80:1::bcm 540:80:1::bcm
+    quiet "a short stop" 1 0:91 60:90 120:88 off 600:84 660:83 720:82 780:82
+    quiet "a long gap" 1 0:91 60:89 120:87 900:83 960:82 1020:81
+    quiet "within five minutes" 1 0:91 30:88 60:86 90:84 120:82 150:82
+    quiet "slowly over an hour" 1 $(i=0; while [ $i -le 12 ]; do echo $((i * 300)):$((91 - i)); i=$((i + 1)); done)
+    # further down: again only 15 points on
+    o=$(live 1 $r 1910:68 1970:67 2030:65 2090:64 2150:63 2210:62 2270:61); [ "$(echo "$o" | wc -l)" -eq 2 ] || fail "L3: once more, 15 points further down: $o"
+    rm -rf "$T"; echo "  L3 the trigger: the failed ICCU's own readings after 9 minutes, and nothing else: ok"
 }
 
 # K1: HMG-API gives everything but the 12V after a battery swap: relearning, not "paused",

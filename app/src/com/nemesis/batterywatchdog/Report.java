@@ -214,7 +214,7 @@ final class Report {
         b.append("  \"recharged while parked\" counts stops where it rose, i.e. the car topped the 12V up.\n");
         b.append("  Warnings: below ").append(warnPct)
          .append("% at the\n  start of a drive, a drop of ").append(dropPct).append(" points or more while parked, a fall of 8 points\n")
-         .append("  or more within 30 minutes with the car on (not being charged), or a collapse:\n")
+         .append("  or more within 30 minutes while READY (not being charged), or a collapse:\n")
          .append("  below ").append(DIP_PCT).append("% after being above it, or a drop of ").append(DIP_DROP).append(" points or more.\n");
         return b.toString();
     }

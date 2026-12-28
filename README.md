@@ -37,8 +37,8 @@ helps just as much.
   - it **dropped a lot while parked** (default: 15 points or more),
   - it **didn't recover during your last drive** (a drive of 20+ minutes that
     ended lower than it started).
-  - it **isn't being charged while the car is on**: fell 8 points or more within
-    30 minutes. The part that charges it (the ICCU) may have failed. This one
+  - it **isn't being charged while the car is READY**: fell steadily, 8 points or
+    more within 30 minutes. The part that charges it (the ICCU) may have failed. This one
     comes up right away, during the drive, while you can still park somewhere
     safe. Once it charges again, a reminder says to have the 12V
     tested: being run down can damage it even if it reads fine.
@@ -65,7 +65,8 @@ helps just as much.
 - **HV battery health (SOH)** in a color-coded box (display only).
 - **History chart** of recent readings, with the start of each drive marked.
 - **12V converter readings** (NEMESIS version): whether the car says it's charging
-  the 12V, and how much. Logged and shown in Diagnostics; no warning uses them yet.
+  the 12V, and how much. Logged, shown in Diagnostics, and used to keep the
+  "isn't being charged" pop-up from coming by mistake.
 - **Export to USB:** your readings, drives and warnings as spreadsheet-ready
   CSV files, plus a zip ready to share (optionally with the dates hidden).
 - **Built-in diagnostics** for troubleshooting.
@@ -323,11 +324,14 @@ charge estimate; the head unit doesn't expose the 12V voltage.
 
 - **The 12V not being charged while driving**, for example a failing ICCU (the
   unit that charges the 12V on E-GMP cars). The 12V should hold or rise while
-  the car is on, so a fall of 8 points within 30 minutes is flagged at once, and a
+  the car is on, so a steady fall of 8 points within 30 minutes is flagged, and a
   drive of 20+ minutes that ends lower at the next start. This is observed
   directly, while the head unit is on. In a log from a car whose ICCU failed, the
-  12V went from 91 to 70 % in 31 minutes; this check would have warned after 8. In
-  accessory mode (not READY) nothing charges the 12V, so a fall is normal then.
+  12V went from 91 to 70 % in 31 minutes; this check would have warned after 9.
+  This one comes up while you drive, so it stays quiet if there's any doubt: only
+  when the car says it's READY (in accessory mode a fall is normal), not for a
+  sudden jump of the sensor, and not while the car's 12V converter is still
+  giving energy (NEMESIS version).
 - **A large drain while parked**, such as a module that doesn't sleep or an
   accessory left on, if it's big enough to show up between drives.
 - **A low 12V when you start the car.**
