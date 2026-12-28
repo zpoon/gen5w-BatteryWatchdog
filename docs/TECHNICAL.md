@@ -60,16 +60,19 @@ status (`boot_mode`, `wakes`, `last_wake`).
 voltages (`22 01 02`/`03`/`04`) about every 5 minutes through the MICOM, and `MicomD` logs
 the answers (`... m => c : ... 62 01 05 ...`). A background reader (`bms_watch`,
 `logcat -v time -s MicomD:D`) takes the numbers from them; nothing is sent to the car.
-Counting from the byte after `62 01 05` (1 = the first): bytes 25-26 big-endian are SOH x10
-(the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level, bytes 28-29 the
-energy left in 2 Wh steps; in `22 01 02`-`04` the cells start at byte 4, 0.02 V each. The
-main loop uses a block only when its battery level matches the car's own (`hv10`) within 2
-points (`bms_check` ok or mismatch), which also turns it off on a car whose answer has
-another layout. The app shows it when the car's own getter has nothing. `bms.csv` keeps one
+Counting from the byte after `62 01 05` (1 = the first), two layouts are read: **a**, bytes
+25-26 big-endian SOH x10 (the Kona/Ioniq "2105" layout), byte 31 / 2 the dash's battery level,
+bytes 28-29 the energy left in 2 Wh steps; and **b**, the same one byte further on (26-27, 32,
+29-30), which a Creta EV's answers fit (#36: 39 of 39 real answers over four days, none fit
+**a**; its SOH matched a service report; the energy bytes are assumed to shift too). In
+`22 01 02`-`04` the cells start at byte 4, 0.02 V each. The main loop uses a layout only when
+its battery level matches the car's own (`hv10`) within 2 points, and skips an answer where
+both match with different health (`bms_check` ok, mismatch or ambiguous; `bms_layout` a or
+b), so a car whose answer has yet another layout gets nothing rather than a wrong number. The app shows it when the car's own getter has nothing. `bms.csv` keeps one
 line every 30 min at most: time, SOH x10, battery level x10, Wh, lowest and highest cell in
 mV, cells. **The same poll reads the VIN (`62 f1 90`): no MicomD line is ever written**, to
-the log, the state files or an export; only the numbers above are. Found by a Creta EV
-owner (not yet checked against an OBD tool); credit to go-micomd's EV6 notes for the
+the log, the state files or an export; only the numbers above are. Layout **b** from a Creta EV owner's
+replay (#36); credit to go-micomd's EV6 notes for the
 diagnosis relay. Off with `bms_diag` = 0.
 
 Outside temperature (context only, never used for decisions) is tried from,
