@@ -73,6 +73,8 @@ public class ReportTest {
         check(rc.contains("COLLAPSES WHILE PARKED") && rc.contains("85.0%    6.0%     6.0%"), "collapse listed with before/after/end");
         check(!r.contains("COLLAPSES WHILE PARKED (newest"), "no collapse section when there are none");
 
+        String rr = Report.build(c, "", 60, 15, 800, t0 + 4 * 86400 + 3600, -1, "eng.test", "0.8.2", t0 + 5 * 86400, ny, t0 + 5 * 86400 - 60);
+        check(rr.contains("12V replaced:") && rr.contains("Collapses while parked, last 30 days:   0"), "a replaced 12V: the old one's collapses don't count");
         String empty = Report.build(new ArrayList<long[]>(), "", 60, 15, -1, 0, -1, "?", "0.7.0", mon, ny);
         check(empty.contains("No drives have been recorded yet.") && empty.contains("None."), "empty report");
 
