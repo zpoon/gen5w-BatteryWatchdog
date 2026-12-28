@@ -502,6 +502,7 @@ docs/TECHNICAL.md        data sources, internals, porting notes
 
 ## Credits
 
+- Battery Watchdog is made by Nicholas Torkos ([zpoon](https://github.com/zpoon)).
 - Build and packaging tools, and the app's settings pattern, are adapted from
   [hkmc-coldstart-heat](https://github.com/eclipseempire/hkmc-coldstart-heat) (MIT).
 - Service names, transaction codes and the pop-up broadcast come from the
