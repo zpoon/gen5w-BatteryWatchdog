@@ -64,6 +64,8 @@ helps just as much.
   lowers 12V readings.
 - **HV battery health (SOH)** in a color-coded box (display only).
 - **History chart** of recent readings, with the start of each drive marked.
+- **12V converter readings** (NEMESIS version): whether the car says it's charging
+  the 12V, and how much. Logged and shown in Diagnostics; no warning uses them yet.
 - **Export to USB:** your readings, drives and warnings as spreadsheet-ready
   CSV files, plus a zip ready to share (optionally with the dates hidden).
 - **Built-in diagnostics** for troubleshooting.

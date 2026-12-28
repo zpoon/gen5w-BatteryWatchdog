@@ -237,6 +237,20 @@ yet.
 | `aux_opt` | `get_BAT_AuxBattOpt` | Auxiliary Battery Saver+ setting: whether recharges while parked can happen |
 | `chg_status` | `getChargingStatus` | main battery charging: the 12V is kept up while plugged in |
 
+**The 12V converter** (part of the ICCU; 0.8.2, NEMESIS version only: HMG-API doesn't offer these yet), on the EV
+service (`com.hkmc.micom.hev`, interface `com.hkmc.hev.IHEVService`), read-only through `getHEVStatus(number)`. The
+call's number and each reading's (`HEVManager$HEVFlag`) are looked up by name, never for an override, and called only
+when `service list` shows that interface.
+
+| Column | Reading | What seven logs from Kilowatch show (healthy cars) |
+|---|---|---|
+| `ldc_on` | `CF_LDC_12VCHARGE` | 1 with the car READY (all but one of about 6,100 readings) and while AC charging, else mostly 0 |
+| `ldc_sum` | `LDC_LOADPWRSUMVAL` | the converter's energy this drive, it seems in 10 Wh: one step every 1-2 minutes, starting again with each drive |
+| `ev_rdy` | `EV_RDY` | 1 = READY |
+
+They're only logged and shown in Diagnostics. How they read with a failed ICCU isn't known, so no warning uses them yet.
+The hope: READY with `ldc_on` 0, or `ldc_sum` standing still for minutes, says it sooner than the 12V level falling.
+
 The app saves these numbers in `txn` next to `soc`/`hv`/`soh` (with `ext=1`
 once looked up). A `txn` saved by an older version is looked up again once.
 Diagnostics shows them on the "logged too (by name)" line.
@@ -262,7 +276,7 @@ State and settings: `/data/nemesis/state/battery.watchdog/`
 
 | file | contents |
 |---|---|
-| `log.csv` | `epoch,event,raw_hex,pct10,soh_raw,hv10,temp_c,sns_state,sns_invalid,sns_error,aux_opt,chg_status` (`event` = `start`/`sample`). The last five are raw (see "Extra getters"), empty when not looked up. Older lines have only the first seven. Rotates to `log.old.csv` at `max_lines` (4000). **Settings → Tools → Export to USB** converts it to `readings.csv` and `drives.csv` |
+| `log.csv` | `epoch,event,raw_hex,pct10,soh_raw,hv10,temp_c,sns_state,sns_invalid,sns_error,aux_opt,chg_status[,ldc_on,ldc_sum,ev_rdy]` (the last three only where they're read; `event` = `start`/`sample`). The last five are raw (see "Extra getters"), empty when not looked up. Older lines have only the first seven. Rotates to `log.old.csv` at `max_lines` (4000). **Settings → Tools → Export to USB** converts it to `readings.csv` and `drives.csv` |
 | `sessions` | one line per finished drive: `start_epoch minutes start_pct10 end_pct10` |
 | `warnings` | every warning raised, timestamped |
 | `status` | latest state, read by the app |

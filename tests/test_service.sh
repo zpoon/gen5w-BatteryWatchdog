@@ -23,8 +23,19 @@ case "\$1" in
 check) if [ -e $T/svc_down ]; then echo "Service \$2: not found"; else echo "Service \$2: found"; fi; exit 0;;
 list)  [ -e $T/svc_down ] && exit 0; echo "17	tm_hscan_service: [\$(cat $T/iface)]"
        [ -e $T/bcm_iface ] && echo "30	com.hkmc.micom.bcm: [\$(cat $T/bcm_iface)]"
-       [ -e $T/sys_iface ] && echo "31	com.hkmc.micom.system: [\$(cat $T/sys_iface)]"; exit 0;;
+       [ -e $T/sys_iface ] && echo "31	com.hkmc.micom.system: [\$(cat $T/sys_iface)]"
+       [ -e $T/hev_iface ] && echo "32	com.hkmc.micom.hev: [\$(cat $T/hev_iface)]"; exit 0;;
 esac
+if [ "\$2" = com.hkmc.micom.hev ]; then
+    echo "hev:\$3 \$4 \$5" >> $T/calls
+    case "\$3 \$4 \$5" in
+    "3 i32 59") echo "Result: Parcel(00000000 00000001   '........')";;
+    "3 i32 73") echo "Result: Parcel(00000000 0000002a   '*.......')";;
+    "3 i32 44") echo "Result: Parcel(00000000 00000001   '........')";;
+    *)  echo "Result: Parcel(00000000 ffffffff   '........')";;
+    esac
+    exit 0
+fi
 if [ "\$2" = com.hkmc.micom.system ]; then
     echo "sys:\$3" >> $T/calls
     case "\$3" in
@@ -493,6 +504,23 @@ t_Q() {
     rm -rf "$T"; echo "  Q extra getters logged: ok"
 }
 
+# Q2: the 12V converter's readings (columns 13-15), and never without the EV service's own interface
+t_Q2() {
+    T=$(mktemp -d); setup "$T"; echo com.hkmc.hev.IHEVService > "$T/hev_iface"
+    t="fw=$KNOWN_FW\nsoc=137\nhv=74\nsoh=214\nchg_status=86\nhev_status=3\nldc_on=59\nldc_sum=73\nev_rdy=44\next=1"
+    printf "$t\nsource=/system/framework/x.odex\n" > "$T/state/txn"
+    run "$T" 3
+    line=$(grep ',sample,' "$T/state/log.csv" | head -n 1)
+    case "$line" in *,,,,,3,1,42,1) ;; *) fail "Q2: expected the converter's columns, got: $line";; esac
+    for f in ldc_on=1 ldc_sum=42 ev_rdy=1; do grep -q "^$f\$" "$T/state/status" || fail "Q2: $f in the status"; done
+    [ "$(grep '^hev:' "$T/calls" | sort -u | wc -l)" -eq 3 ] || fail "Q2: only these three may be asked for: $(grep '^hev:' "$T/calls" | sort -u)"
+    : > "$T/calls"; echo other.Interface > "$T/hev_iface"; run "$T" 2
+    grep -q '^hev:' "$T/calls" && fail "Q2: called a service with another interface"
+    : > "$T/calls"; echo com.hkmc.hev.IHEVService > "$T/hev_iface"; printf "$t\nsource=manual-override\n" > "$T/state/txn"; run "$T" 2
+    grep -q '^hev:' "$T/calls" && fail "Q2: an override must not call it"
+    rm -rf "$T"; echo "  Q2 the 12V converter's readings: ok"
+}
+
 # R: an override never calls extra getters, even if the file lists them
 t_R() {
     T=$(mktemp -d); setup "$T"
@@ -845,7 +873,7 @@ t_K4() {
     rm -rf "$T"; echo "  K4 a replaced 12V starts fresh: ok"
 }
 
-CASES="A A2 B C D E F N O O2 Q R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 M3 M4 L1 L2 L3 K1 K2 K3 K4"
+CASES="A A2 B C D E F N O O2 Q Q2 R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 M3 M4 L1 L2 L3 K1 K2 K3 K4"
 OUT=$(mktemp -d)
 FAILED=""
 set -- $CASES

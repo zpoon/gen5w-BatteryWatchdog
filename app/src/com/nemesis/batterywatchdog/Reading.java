@@ -20,6 +20,17 @@ final class Reading {
         return "Sensor now: not a level (raw " + w[1] + ")";
     }
 
+    /**
+     * The 12V converter (part of the ICCU) for Diagnostics: whether the car says it's charging the 12V, and its energy
+     * total, which seems to count in 10 Wh. Only shown and logged for now: not yet seen on a car with a failed one.
+     */
+    static String converter(String on, String sum, String ready) {
+        if ((on + sum + ready).length() == 0) return "not read";
+        return "charging the 12V " + yes(on) + ", total " + flag(sum) + ", car READY " + yes(ready);
+    }
+
+    private static String yes(String v) { return "1".equals(v) ? "yes" : "0".equals(v) ? "no" : flag(v); }
+
     /** a flag as the monitor last logged it: -1 is no answer, nothing is not read */
     static String flag(String v) { return v == null || v.length() == 0 ? "not read" : v.equals("-1") || v.equals("4294967295") ? "no value" : v; }
 }

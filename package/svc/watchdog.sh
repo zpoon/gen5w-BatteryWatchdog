@@ -48,6 +48,10 @@ TX_BCM_IGN=""
 SYS_SVC=com.hkmc.micom.system
 SYS_IFACE=com.hkmc.micom.ISystemService
 TX_BOOT=""; BOOT_MODE=""
+# The EV service: getHEVStatus(number), for the 12V converter (part of the ICCU) and READY
+HEV_SVC=com.hkmc.micom.hev
+HEV_IFACE=com.hkmc.hev.IHEVService
+TX_HEV=""; N_LDC_ON=""; N_LDC_SUM=""; N_RDY=""; X_LDC_ON=""; X_LDC_SUM=""; X_RDY=""
 # Transaction numbers are NOT hard-wired: see verify() below.
 TX_SOC=""; TX_SOH=""; TX_HVSOC=""
 mkdir -p "$STATE" 2>/dev/null
@@ -343,9 +347,9 @@ bms_take() {
 # contains no bracket characters at all: KitKat's mksh failed to parse two
 # earlier versions that matched on the bracket ("'{' unmatched" here).
 #   word 1 = "Result:"   word 2 = "Parcel" + status   word 3 = value
-call_word() {   # txn [service] -> RAW
+call_word() {   # txn [service] [number to pass] -> RAW
     RAW=""
-    _o=$(service call "${2:-$SVC}" "$1" 2>/dev/null)
+    _o=$(service call "${2:-$SVC}" "$1" ${3:+i32 "$3"} 2>/dev/null)
     set -- $_o
     [ "$1" = "Result:" ] || return 1
     case "$2" in *00000000) ;; *) return 1;; esac
@@ -605,12 +609,18 @@ sample() {   # sets S_RAW, S_PCT10 (-1 if invalid)
     # only called when their numbers were resolved by name for this firmware
     X_SNS_STATE=$(xread "$TX_SNS_STATE"); X_SNS_INVALID=$(xread "$TX_SNS_INVALID")
     X_SNS_ERROR=$(xread "$TX_SNS_ERROR"); X_AUX=$(xread "$TX_AUX"); X_CHG=$(xread "$TX_CHG")
+    X_LDC_ON=$(hevread "$N_LDC_ON"); X_LDC_SUM=$(hevread "$N_LDC_SUM"); X_RDY=$(hevread "$N_RDY")
     read_temp
 }
 
 xread() {   # txn [service] -> the reply's first word as a number, or nothing (no txn / call failed)
     [ -n "$1" ] || return 0
     call_word "$1" "$2" && hex2dec "$RAW"
+}
+
+hevread() {   # reading's number -> its value, or nothing
+    [ -n "$TX_HEV" ] && [ -n "$1" ] || return 0
+    call_word "$TX_HEV" "$HEV_SVC" "$1" && hex2dec "$RAW"
 }
 
 # Why the head unit started (MICOM's boot mode, SystemProtocol.BootMode): kept with each
@@ -632,7 +642,9 @@ read_boot() {   # sets BOOT_MODE (a name, or empty)
 }
 
 append() {   # event raw pct10
-    echo "$(now),$1,$2,$3,$SOH_RAW,$HV10,$TEMP_C,$X_SNS_STATE,$X_SNS_INVALID,$X_SNS_ERROR,$X_AUX,$X_CHG" >> "$LOG"
+    # the 12V converter's columns only where they're read, so other cars' lines stay as they were
+    _c=""; [ -n "$X_LDC_ON$X_LDC_SUM$X_RDY" ] && _c=",$X_LDC_ON,$X_LDC_SUM,$X_RDY"
+    echo "$(now),$1,$2,$3,$SOH_RAW,$HV10,$TEMP_C,$X_SNS_STATE,$X_SNS_INVALID,$X_SNS_ERROR,$X_AUX,$X_CHG$_c" >> "$LOG"
     LINES=$((LINES + 1))
     if [ "$LINES" -ge "$MAX_LINES" ]; then mv "$LOG" "$STATE/log.old.csv" 2>/dev/null; LINES=0; put "$STATE/lines" 0
     elif [ $((LINES % 50)) -eq 0 ]; then put "$STATE/lines" "$LINES"; fi   # save the count only now and then
@@ -652,6 +664,9 @@ write_status() {   # state
         echo "sns_invalid=$X_SNS_INVALID"
         echo "sns_error=$X_SNS_ERROR"
         echo "aux_opt=$X_AUX"
+        echo "ldc_on=$X_LDC_ON"
+        echo "ldc_sum=$X_LDC_SUM"
+        echo "ev_rdy=$X_RDY"
         echo "soh_raw=$SOH_RAW"
         echo "display=$DISP"
         if [ -n "$HMGAPI" ]; then echo "car_on_src=hmgapi"; elif [ -n "$TX_BCM_IGN" ]; then echo "car_on_src=ignition"; else echo "car_on_src=screen"; fi
@@ -1028,7 +1043,7 @@ isnum() { case "$1" in ''|*[!0-9]*) return 1;; esac; [ "$1" -gt 0 ] && [ "$1" -l
 verify() {
     VERIFIED=0; TX_SOC=""; TX_SOH=""; TX_HVSOC=""
     TX_SNS_STATE=""; TX_SNS_INVALID=""; TX_SNS_ERROR=""; TX_AUX=""; TX_CHG=""; TX_BCM_M=""; TX_BCM_ST=""
-    TX_BCM_IGN=""; TX_BOOT=""
+    TX_BCM_IGN=""; TX_BOOT=""; TX_HEV=""; N_LDC_ON=""; N_LDC_SUM=""; N_RDY=""
     if [ -n "$HMGAPI" ]; then
         # HMG-API's map for this car resolves the readings; no numbers here
         hm_read
@@ -1047,12 +1062,13 @@ verify() {
         VERIFY_WHY=interface_mismatch; return
     fi
     if [ -r "$STATE/txn" ]; then
-        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""; _bm=""; _bs=""; _bi=""; _bo=""
+        _fw=""; _soc=""; _hv=""; _soh=""; _ss=""; _si=""; _se=""; _ax=""; _cs=""; _src=""; _bm=""; _bs=""; _bi=""; _bo=""; _hs=""; _lo=""; _ls=""; _er=""
         while IFS='=' read -r _k _v; do
             case "$_k" in fw) _fw=$_v;; soc) _soc=$_v;; hv) _hv=$_v;; soh) _soh=$_v;;
                 sns_state) _ss=$_v;; sns_invalid) _si=$_v;; sns_error) _se=$_v;;
                 aux_opt) _ax=$_v;; chg_status) _cs=$_v;; source) _src=$_v;;
-                bcm_soc_m) _bm=$_v;; bcm_soc_status) _bs=$_v;; bcm_ign) _bi=$_v;; sys_bootmode) _bo=$_v;; esac
+                bcm_soc_m) _bm=$_v;; bcm_soc_status) _bs=$_v;; bcm_ign) _bi=$_v;; sys_bootmode) _bo=$_v;;
+                hev_status) _hs=$_v;; ldc_on) _lo=$_v;; ldc_sum) _ls=$_v;; ev_rdy) _er=$_v;; esac
         done < "$STATE/txn"
         if [ -n "$FW" ] && [ "$_fw" = "$FW" ] && isnum "$_soc"; then
             TX_SOC=$_soc
@@ -1068,6 +1084,10 @@ verify() {
                 fi
                 if isnum "$_bo" && service list 2>/dev/null | grep "$SYS_SVC" | grep -q "$SYS_IFACE"; then
                     TX_BOOT=$_bo
+                fi
+                if isnum "$_hs" && service list 2>/dev/null | grep "$HEV_SVC" | grep -q "$HEV_IFACE"; then
+                    TX_HEV=$_hs
+                    isnum "$_lo" && N_LDC_ON=$_lo; isnum "$_ls" && N_LDC_SUM=$_ls; isnum "$_er" && N_RDY=$_er
                 fi
             fi
             VERIFIED=1; VERIFY_WHY=resolved_by_name; return

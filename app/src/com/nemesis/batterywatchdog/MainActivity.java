@@ -958,8 +958,15 @@ public class MainActivity extends Activity {
     static final String[][] SYS_EXTRAS = { { "sys_bootmode", "getMicomBootMode" } };
     static final String SYS_STUB = "Lcom/hkmc/micom/ISystemService$Stub;";
     static final byte[] SYS_NEEDLE = "com/hkmc/micom/ISystemService$Stub;".getBytes();
-    /** Bumped when BCM_EXTRAS / SYS_EXTRAS gain a getter: a saved lookup without it is redone once. */
-    static final String BCM_LOOKUP = "2";
+    /**
+     * The EV service's readings (com.hkmc.micom.hev, getHEVStatus(number)): whether the 12V converter is charging the
+     * 12V, its running energy total, and READY. The call's number and each reading's are looked up by name.
+     */
+    static final String[][] HEV_EXTRAS = { { "ldc_on", "CF_LDC_12VCHARGE" }, { "ldc_sum", "LDC_LOADPWRSUMVAL" }, { "ev_rdy", "EV_RDY" } };
+    static final String HEV_STUB = "Lcom/hkmc/hev/IHEVService$Stub;", HEV_FLAGS = "Lcom/hkmc/hev/HEVManager$HEVFlag;";
+    static final byte[] HEV_NEEDLE = "com/hkmc/hev/HEVManager$HEVFlag;".getBytes();
+    /** Bumped when BCM_EXTRAS / SYS_EXTRAS / HEV_EXTRAS gain a getter: a saved lookup without it is redone once. */
+    static final String BCM_LOOKUP = "3";
 
     void startVerification() {
         new Thread(new Runnable() { public void run() {
@@ -988,6 +995,7 @@ public class MainActivity extends Activity {
             for (String[] x : EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
             for (String[] x : BCM_EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
             for (String[] x : SYS_EXTRAS) { int n = parse(kv(saved, x[0]), -1); if (n > 0) txExtra.put(x[0], n); }
+            for (String x : hevKeys()) { int n = parse(kv(saved, x), -1); if (n > 0) txExtra.put(x, n); }
             // saved by a version that didn't look up all of body control's getters: once
             if (!BCM_LOOKUP.equals(kv(saved, "bcm")) && kv(saved, "ext").length() > 0) {
                 StringBuilder lg = new StringBuilder();
@@ -1110,12 +1118,43 @@ public class MainActivity extends Activity {
                     if (sm != null) for (String[] x : SYS_EXTRAS) { Integer n = sm.get(x[1]); if (n != null && n > 0) txExtra.put(x[0], n); }
                     lg.append("system: getMicomBootMode=").append(sm == null ? null : sm.get("getMicomBootMode")).append("\n");
                 } catch (Throwable t) { lg.append("system: ").append(t).append("\n"); }
+                resolveHev(f, lg);   // the EV service's too
                 return;
             } catch (Throwable t) {
                 lg.append("  ").append(f).append(": ").append(t).append("\n");
             }
         }
         lg.append("body control: IBCMService not found\n");
+    }
+
+    /** all or nothing for the call itself: without its number none of the readings' numbers is kept */
+    void resolveHev(File f, StringBuilder lg) {
+        File c = null;
+        try {
+            Integer call; Map<String, Integer> flags;
+            try {
+                if (!TxnResolver.fileContains(f, HEV_NEEDLE)) { lg.append("EV service: not in this file\n"); return; }
+                call = TxnResolver.transactions(f, HEV_STUB).get("getHEVStatus"); flags = TxnResolver.constants(f, HEV_FLAGS);
+            } catch (java.io.IOException e) {
+                c = viaRoot(f);
+                if (c == null) throw e;
+                call = TxnResolver.transactions(c, HEV_STUB).get("getHEVStatus"); flags = TxnResolver.constants(c, HEV_FLAGS);
+            }
+            lg.append("EV service: getHEVStatus=").append(call);
+            for (String[] x : HEV_EXTRAS) lg.append(' ').append(x[1]).append('=').append(flags.get(x[1]));
+            lg.append("\n");
+            if (call == null || call <= 0) return;
+            txExtra.put("hev_status", call);
+            for (String[] x : HEV_EXTRAS) { Integer n = flags.get(x[1]); if (n != null && n > 0) txExtra.put(x[0], n); }
+        } catch (Throwable t) { lg.append("EV service: ").append(t).append("\n"); }
+        finally { if (c != null) c.delete(); }
+    }
+
+    static String[] hevKeys() {
+        String[] k = new String[HEV_EXTRAS.length + 1];
+        k[0] = "hev_status";
+        for (int i = 0; i < HEV_EXTRAS.length; i++) k[i + 1] = HEV_EXTRAS[i][0];
+        return k;
     }
 
     boolean useMap(Map<String, Integer> m) {
@@ -1177,6 +1216,10 @@ public class MainActivity extends Activity {
             for (String[] x : SYS_EXTRAS) {
                 Integer n = txExtra.get(x[0]);
                 t.append(x[0]).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
+            }
+            for (String x : hevKeys()) {
+                Integer n = txExtra.get(x);
+                t.append(x).append('=').append(n == null ? "" : String.valueOf(n)).append('\n');
             }
             t.append("bcm=").append(BCM_LOOKUP).append('\n');
         }
@@ -1288,6 +1331,8 @@ public class MainActivity extends Activity {
             .append(", invalid ").append(Reading.flag(kv(st12, "sns_invalid")))
             .append(", error ").append(Reading.flag(kv(st12, "sns_error")))
             .append(", battery saver option ").append(Reading.flag(kv(st12, "aux_opt"))).append("\n");
+        d.append("12V converter at the last reading: ")
+            .append(Reading.converter(kv(st12, "ldc_on"), kv(st12, "ldc_sum"), kv(st12, "ev_rdy"))).append("\n");
         String lw = kv(st12, "last_wake");
         d.append("drives from: ").append(kv(st12, "car_on_src").length() > 0 ? kv(st12, "car_on_src") : "screen")
             .append("  last start reason: ").append(kv(st12, "boot_mode").length() > 0 ? kv(st12, "boot_mode") : "unknown")
@@ -1528,7 +1573,7 @@ public class MainActivity extends Activity {
         // readable files built here, then copied over by root
         SimpleDateFormat t = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
         int rows = 0;
-        StringBuilder rd = new StringBuilder("time,event,v12_pct,main_battery_pct,outside_f,hv_soh,raw,sensor_state,sensor_invalid,sensor_error,aux_saver_opt,charging_status\n");
+        StringBuilder rd = new StringBuilder("time,event,v12_pct,main_battery_pct,outside_f,hv_soh,raw,sensor_state,sensor_invalid,sensor_error,aux_saver_opt,charging_status,converter_on,converter_total,ready\n");
         String log = runRoot("cat " + STATE + "/log.old.csv " + STATE + "/log.csv 2>/dev/null");
         for (String line : log.split("\n")) {
             String[] f = line.split(",", -1);
@@ -1541,7 +1586,7 @@ public class MainActivity extends Activity {
             rd.append(t.format(new Date(ts * 1000))).append(',').append(f[1]).append(',')
               .append(p > 0 ? fmt10(p) : "").append(',').append(hv).append(',').append(tf).append(',')
               .append(f.length > 4 ? f[4] : "").append(',').append(f[2]);
-            for (int k = 7; k <= 11; k++) rd.append(',').append(f.length > k ? f[k] : "");
+            for (int k = 7; k <= 14; k++) rd.append(',').append(f.length > k ? f[k] : "");
             rd.append('\n');
             rows++;
         }

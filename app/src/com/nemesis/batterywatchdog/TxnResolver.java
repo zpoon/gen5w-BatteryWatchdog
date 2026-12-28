@@ -48,10 +48,23 @@ public final class TxnResolver {
 
     /** Transaction codes of {@code classDesc} in this file, keyed by method name (without TRANSACTION_). Empty if absent. */
     public static Map<String, Integer> transactions(byte[] file, String classDesc) {
-        return new TxnResolver(file).find(classDesc);
+        return new TxnResolver(file).find(classDesc, "TRANSACTION_");
+    }
+
+    /** Every numeric constant of {@code classDesc}, by its own name (e.g. HEVManager$HEVFlag's reading numbers). Empty if absent. */
+    public static Map<String, Integer> constants(File f, String classDesc) throws IOException {
+        return constants(load(f), classDesc);
+    }
+
+    public static Map<String, Integer> constants(byte[] file, String classDesc) {
+        return new TxnResolver(file).find(classDesc, "");
     }
 
     public static Map<String, Integer> transactions(File f, String classDesc) throws IOException {
+        return transactions(load(f), classDesc);
+    }
+
+    private static byte[] load(File f) throws IOException {
         long n = f.length();
         if (n <= 0 || n > 64L * 1024 * 1024) throw new IOException("unexpected size " + n);
         byte[] b = new byte[(int) n];
@@ -66,7 +79,7 @@ public final class TxnResolver {
         } finally {
             in.close();
         }
-        return transactions(b, classDesc);
+        return b;
     }
 
     /** True if the file contains {@code needle}, read in 1 MiB chunks (no full load). */
@@ -123,7 +136,7 @@ public final class TxnResolver {
         }
     }
 
-    private Map<String, Integer> find(String classDesc) {
+    private Map<String, Integer> find(String classDesc, String prefix) {
         Map<String, Integer> out = new HashMap<String, Integer>();
         for (int i = 0; i < clsSize; i++) {
             int o = clsOff + i * 32;
@@ -156,7 +169,7 @@ public final class TxnResolver {
                     q[0] += size;
                 }
                 String name = fieldName(fields[k]);
-                if (val != null && name.startsWith("TRANSACTION_")) out.put(name.substring(12), val);
+                if (val != null && name.startsWith(prefix)) out.put(name.substring(prefix.length()), val);
             }
             return out;
         }
