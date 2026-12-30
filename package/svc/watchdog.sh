@@ -70,6 +70,13 @@ log() { echo "watchdog: $(date 2>/dev/null) $*"; }
 
 cfg() { _f="$STATE/$1"; _d="$2"; if [ -r "$_f" ]; then read -r _v < "$_f" 2>/dev/null; case "$_v" in ''|*[!0-9-]*) echo "$_d";; *) echo "$_v";; esac; else echo "$_d"; fi; }
 
+# the same into a variable, without starting a process: every setting is read again every 15 s, for as long as the head unit is on
+cfg_to() {   # cfg_to VARIABLE name default
+    _v=""; [ -r "$STATE/$2" ] && read -r _v < "$STATE/$2" 2>/dev/null
+    case "$_v" in ''|*[!0-9-]*) _v=$3;; esac
+    eval "$1=\$_v"
+}
+
 # Under HMG-API the state folder is the service's own (HMG-API hands it to the
 # app's user at every start), but files left inside by another user, e.g. from
 # an install when the app had a different user id, can't be written: "can't
@@ -279,9 +286,14 @@ bms_line() {   # one MicomD line: numbers to $BMS_SEEN / $BMS_CELLS, the line it
 # Runs in the background for the life of the service. A newer service start takes over
 # (bms.owner), and the old reader stops at its next line; its logcat then ends too.
 bms_watch() {
-    _me=$1
+    _me=$1; _seen=0
     logcat -v time -s MicomD:D 2>/dev/null | while IFS= read -r _line; do
-        [ "$(cat "$STATE/bms.owner" 2>/dev/null)" = "$_me" ] || break
+        # MicomD logs a lot, and only a few lines every 5 minutes are ours: no process for the others, and the
+        # owner is looked at with ours and with every 200th
+        _seen=$((_seen + 1))
+        case "$_line" in *'m => c'*' 62 01 0'[2345]' '*) ;; *) [ $((_seen % 200)) = 0 ] || continue;; esac
+        _own=""; [ -r "$STATE/bms.owner" ] && read -r _own < "$STATE/bms.owner" 2>/dev/null
+        [ "$_own" = "$_me" ] || break
         bms_line "$_line"
     done
 }
@@ -746,42 +758,42 @@ hm_settings() {
 
 load_cfg() {
     hm_settings
-    ENABLED=$(cfg enabled 1)
-    INTERVAL=$(cfg interval_s 300)
-    EARLY_S=$(cfg early_s 60)        # sample this often during the first early_min of a drive,
-    EARLY_MIN=$(cfg early_min 15)    # to measure how quickly the 12V recovers (charge acceptance)
-    SETTLE=$(cfg settle_s 30)
-    WARN_PCT=$(cfg warn_pct 60)
-    LOW_AGAIN=$(cfg low_again 5)     # points further down before "12V battery low" pops up again
-    DROP_PCT=$(cfg drop_pct 15)
-    DIP_PCT=$(cfg dip_pct 20)       # a "collapse": falling below this while parked,
-    DIP_DROP=$(cfg dip_drop 50)     # or by this many points or more
-    DIP_DAYS=$(cfg dip_days 30)     # collapses counted over this many days
-    LIVE_DROP=$(cfg live_drop 8)    # "not charging": falling this many points with the car on,
-    LIVE_MIN=$(cfg live_min 30)     # within this many minutes
+    cfg_to ENABLED enabled 1
+    cfg_to INTERVAL interval_s 300
+    cfg_to EARLY_S early_s 60        # sample this often during the first early_min of a drive,
+    cfg_to EARLY_MIN early_min 15    # to measure how quickly the 12V recovers (charge acceptance)
+    cfg_to SETTLE settle_s 30
+    cfg_to WARN_PCT warn_pct 60
+    cfg_to LOW_AGAIN low_again 5     # points further down before "12V battery low" pops up again
+    cfg_to DROP_PCT drop_pct 15
+    cfg_to DIP_PCT dip_pct 20       # a "collapse": falling below this while parked,
+    cfg_to DIP_DROP dip_drop 50     # or by this many points or more
+    cfg_to DIP_DAYS dip_days 30     # collapses counted over this many days
+    cfg_to LIVE_DROP live_drop 8    # "not charging": falling this many points with the car on,
+    cfg_to LIVE_MIN live_min 30     # within this many minutes
     # The Decode setting is gone: on a car that sends the 12V as a whole number (every car
     # so far), Float turned 95% into 0 (issue #28). Auto tells the two apart by the raw value
     # (a whole number 0-100 is far below any float of 1 or more), so the file is ignored.
     DECODE=0
-    TOAST_START=$(cfg toast_start 0)
-    MAX_LINES=$(cfg max_lines 4000)
-    POLL=$(cfg poll_s 15)
-    MIN_OFF=$(cfg min_off_s 600)  # screen off at least this long = parked = a new drive
-    GAP=$(cfg gap_s "$MIN_OFF")   # wall-clock jump that means "the unit was asleep"
+    cfg_to TOAST_START toast_start 0
+    cfg_to MAX_LINES max_lines 4000
+    cfg_to POLL poll_s 15
+    cfg_to MIN_OFF min_off_s 600  # screen off at least this long = parked = a new drive
+    cfg_to GAP gap_s "$MIN_OFF"   # wall-clock jump that means "the unit was asleep"
     [ "$INTERVAL" -lt 30 ] 2>/dev/null && INTERVAL=30
     [ "$EARLY_S" -lt 30 ] 2>/dev/null && EARLY_S=30
     if [ -n "$BWD_TEST" ]; then INTERVAL=${BWD_TEST_INTERVAL:-2}; POLL=1; SETTLE=0; MIN_OFF=${BWD_TEST_MIN_OFF:-2}; GAP=600; EARLY_S=${BWD_TEST_EARLY_S:-$INTERVAL}; fi
 }
 
 # sampling interval right now: early_s for the first early_min of a drive, then interval_s
-cur_interval() {
+cur_interval() {   # -> CUR_INT, how often to sample now
+    CUR_INT=$INTERVAL
     if [ "$1" -lt "$FAST_T" ]; then
-        [ "$EARLY_S" -lt "$INTERVAL" ] && echo "$EARLY_S" || echo "$INTERVAL"   # the 12V is falling: watch it closely
+        [ "$EARLY_S" -lt "$INTERVAL" ] && CUR_INT=$EARLY_S   # the 12V is falling: watch it closely
     elif [ -n "$SESS_T" ] && [ "$SESS_T" -gt 0 ] 2>/dev/null && [ $(( $1 - SESS_T )) -lt $(( EARLY_MIN * 60 )) ]; then
-        echo "$EARLY_S"
-    else
-        echo "$INTERVAL"
+        CUR_INT=$EARLY_S
     fi
+    return 0
 }
 
 # ---- collapses over the last dip_days (DIPS_N); the file keeps the newest 100 ----
@@ -1150,7 +1162,8 @@ log "v$VERSION start; enabled=$ENABLED interval=${INTERVAL}s poll=${POLL}s gap=$
 ME="$$ $(uptime_s)"
 put "$STATE/watch.owner" "$ME"
 still_owner() {
-    [ "$(cat "$STATE/watch.owner" 2>/dev/null)" = "$ME" ] && return 0
+    _own=""; [ -r "$STATE/watch.owner" ] && read -r _own < "$STATE/watch.owner" 2>/dev/null
+    [ "$_own" = "$ME" ] && return 0
     log "a newer copy of the monitor started (pid $(cat "$STATE/watch.owner" 2>/dev/null)), this one (pid $$) stops"
     exit 0
 }
@@ -1251,10 +1264,13 @@ while :; do
         [ -z "$NEED_SESSION" ] && NEED_SESSION="resume_after_${_gap}s"
     fi
 
+    cur_interval "$T"; _took=""
     if [ -n "$NEED_SESSION" ] && [ "$DISP" != off ]; then
+        _took=1
         session_start "$NEED_SESSION"
         NEED_SESSION=""
-    elif [ "$DISP" != off ] && [ $((T - LAST_SAMPLE)) -ge "$(cur_interval "$T")" ]; then
+    elif [ "$DISP" != off ] && [ $((T - LAST_SAMPLE)) -ge "$CUR_INT" ]; then
+        _took=1
         sample; tally12; bms_take
         append sample "$S_RAW" "$S_PCT10"
         LAST_SAMPLE=$T
@@ -1296,7 +1312,7 @@ while :; do
     [ "$DISP" != off ] && bms_take
     [ "$DISP" != "$PREV_DISP" ] && log "display $PREV_DISP -> $DISP"
     PREV_DISP=$DISP
-    LAST_TICK=$(now)
+    if [ -n "$_took" ]; then LAST_TICK=$(now); else LAST_TICK=$T; fi   # a sample or a new drive can take a while, the rest doesn't
     LOOPS=$((LOOPS + 1))
     [ -n "$BWD_TEST" ] && [ "$LOOPS" -ge "${BWD_TEST_LOOPS:-3}" ] && break
     sleep "$POLL"

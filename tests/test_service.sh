@@ -368,6 +368,19 @@ t_M4() {   # both layouts fit the car's battery level, with different health: ne
     rm -rf "$T"; echo "  M4 an answer that fits both layouts with different health isn't used: ok"
 }
 
+# M5: MicomD logs a lot that isn't ours: no process started for those lines, nor for the settings, read again
+# every 15 s; the answer after them is still read
+t_M5() {
+    T=$(mktemp -d); setup "$T"; echo 1 > "$T/state/bms_diag"
+    { i=1; while [ $i -le 1500 ]; do echo "12-14 10:00:00.000 D/MicomD(  210): made up $i"; i=$((i + 1)); done; bms_frames 8d; } > "$T/logcat"
+    printf '#!/bin/sh\necho "$*" >> %s/cats\nexec %s "$@"\n' "$T" "$(command -v cat)" > "$T/bin/cat"; chmod +x "$T/bin/cat"
+    run "$T" 5
+    grep -q '^bms_soh10=976$' "$T/state/status" || fail "M5: the answer after 1500 other lines: $(grep bms_ "$T/state/status")"
+    [ -s "$T/cats" ] || fail "M5: the stand-in cat wasn't used"
+    [ "$(grep -c 'owner\|_pct\|interval_s\|enabled' "$T/cats")" = 0 ] || fail "M5: started cat for a file of ours: $(sort "$T/cats" | uniq -c | sort -rn | head -3)"
+    rm -rf "$T"; echo "  M5 no process for each log line or setting: ok"
+}
+
 # S: an old scale_x10 file (the setting is gone) doesn't change the reading: 1 raw = 1 %
 t_S() {
     T=$(mktemp -d); setup "$T"; echo 5 > "$T/state/scale_x10"
@@ -911,7 +924,7 @@ t_K4() {
     rm -rf "$T"; echo "  K4 a replaced 12V starts fresh: ok"
 }
 
-CASES="A A2 B C D E F N O O2 Q Q2 R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 M3 M4 L1 L2 L3 K1 K2 K3 K4"
+CASES="A A2 B C D E F N O O2 Q Q2 R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 M3 M4 M5 L1 L2 L3 K1 K2 K3 K4"
 OUT=$(mktemp -d)
 FAILED=""
 set -- $CASES
