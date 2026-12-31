@@ -90,6 +90,7 @@ All data stays on the head unit.
 | 2024 Kia EV6 Land AWD (Canada) | 260206 (`eng.vmadmin.20260206.060005`) | Working ([#19](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/19); numbers resolve by name) |
 | 2023 Kia EV6 Wind RWD (US) | 251120 (`eng.vmadmin.20251120.170936`), older firmware | Working ([#22](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/22)) |
 | 2022 Hyundai Ioniq 5 Long Range (Korea) | 260902 (`eng.vmadmin.20260902.180807`) | Working ([#21](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/21)) |
+| 2022 Hyundai Ioniq 5 Prestige AWD (Korea) | 261103 (`eng.vmadmin.20261103.164418`) | Working ([#40](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/40)) |
 
 Other Gen5W cars may work if their firmware provides the same values. On
 first launch the app checks your firmware automatically. Either way, please
@@ -425,8 +426,20 @@ the 12V battery's negative (−) terminal, with a thin plug.
 4. Turn the car on and off once, then leave it locked with the hood closed for about
    4 hours. The sensor can need that long to settle after it was disconnected. Then try step 1 again.
 
-Still nothing? Ask a dealer to check for a 12V battery sensor fault. If you're not
-comfortable working around the battery, let a shop do steps 2 and 3.
+Still nothing? One owner got the reading back by resetting the sensor
+([#40](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/40), a 2022 Ioniq 5). He did all of
+this together, so it isn't known which part did it:
+
+1. Unplug anything wired to the 12V battery, such as a dashcam.
+2. With the car off, disconnect the 12V battery's negative (−) terminal for 5 minutes, then
+   reconnect it firmly. This can reset the clock and some settings. Keep the hood open and the
+   key with you: without 12V power the doors and hood may not open electrically.
+3. Leave the car locked overnight.
+4. Without pressing the brake, press the start button through ACC, ON and OFF three times.
+   Then start the car and check the reading.
+
+If that doesn't help, ask a dealer to check for a 12V battery sensor fault. If you're not
+comfortable working around the battery, let a shop do any of this.
 
 ### Service not starting
 
