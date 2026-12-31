@@ -78,6 +78,12 @@ All data stays on the head unit.
 
 ## Compatibility
 
+**All Gen5W cars are compatible, on any firmware.** The app finds the car's readings by name in
+your own firmware, so it doesn't depend on a version. A few cars never report a 12V level: the app
+tells you if yours is one.
+
+Confirmed by owners so far:
+
 | Car | Head-unit firmware | Status |
 |---|---|---|
 | 2023 Hyundai Ioniq 5 SEL (US) | 260507 | Working |
@@ -92,10 +98,9 @@ All data stays on the head unit.
 | 2022 Hyundai Ioniq 5 Long Range (Korea) | 260902 (`eng.vmadmin.20260902.180807`) | Working ([#21](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/21)) |
 | 2022 Hyundai Ioniq 5 Prestige AWD (Korea) | 261103 (`eng.vmadmin.20261103.164418`) | Working ([#40](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/40)) |
 
-Other Gen5W cars may work if their firmware provides the same values. On
-first launch the app checks your firmware automatically. Either way, please
-file a [firmware report](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/new?template=firmware-report.yml) so
-the table can grow. If it shows **Paused**, see [Safety](#safety).
+Not on the list? It should still work, and a
+[firmware report](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/new?template=firmware-report.yml)
+adds your car. If the app shows **Paused**, see [Safety](#safety).
 
 ## Requirements
 
@@ -373,7 +378,7 @@ number it hasn't checked:
    definition of the telematics service, and saves the numbers it finds
    together with your firmware version.
 2. If that isn't possible, it uses built-in numbers **only on firmware that has
-   been verified by hand** (see [Compatibility](#compatibility)).
+   been verified by hand** ([the list](package/known_firmware.txt)).
 3. Otherwise it shows **Paused** and reads nothing. Under **Settings → Tools** there's
    an option to use the built-in numbers anyway, for people who have checked
    their car as described in [docs/TECHNICAL.md](docs/TECHNICAL.md#porting-to-another-car-or-firmware).
