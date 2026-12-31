@@ -478,6 +478,11 @@ read_temp() {
 #      Ioniq 5 set to Fahrenheit: OutTempC 0xff, OutTempF valid).
 #   3. the head unit's region: a US unit (".USA." in ro.build.product) F, any other C.
 TEMP_UNIT=""; TEMP_UNIT_SRC=""; UNIT_T=-100000
+MAIN_LOW=200   # tenths of a percent (LowMain.java)
+# "10F" or "-12C", in the car's unit, rounded as the app does: the shell cuts towards zero, so below freezing it was 1 F off
+outside() {
+    if [ "$TEMP_UNIT" = C ]; then echo "${TEMP_C}C"; else echo "$(( (TEMP_C * 18 + 10325) / 10 - 1000 ))F"; fi
+}
 read_temp_unit() {
     [ -n "$TEMP_UNIT" ] && [ $(( $(now) - UNIT_T )) -lt 600 ] && return
     UNIT_T=$(now)
@@ -1042,8 +1047,13 @@ session_start() {   # reason
     if [ -n "$WARN_TEXT" ] && [ -n "$LOW_QUIET" ] && [ "$WARN_TEXT" = "12V battery low: $(fmt10 "$S_PCT10")%" ]; then
         log "low again, already warned at $(fmt10 "$_lw")%: $WARN_TEXT (no pop-up)"
     elif [ -n "$WARN_TEXT" ]; then
-        [ -n "$TEMP_C" ] && [ -z "$NO_TEMP" ] && WARN_TEXT="$WARN_TEXT, outside $(( TEMP_C * 9 / 5 + 32 ))F"
-        log "WARN $WARN_TEXT"; echo "$(now) $WARN_TEXT" >> "$STATE/warnings"; toast "$WARN_TEXT"
+        [ -n "$TEMP_C" ] && [ -z "$NO_TEMP" ] && WARN_TEXT="$WARN_TEXT, outside $(outside)"
+        # a low main battery: the car may not top up the 12V from it while parked. Not in
+        # the status, as the app says it itself (LowMain)
+        _more=""
+        [ -n "$HV10" ] && [ "$HV10" -gt 0 ] && [ "$HV10" -lt "$MAIN_LOW" ] \
+            && _more=". Main battery $(fmt10 "$HV10")%: plug in, or the 12V may not recharge while parked"
+        log "WARN $WARN_TEXT$_more"; echo "$(now) $WARN_TEXT$_more" >> "$STATE/warnings"; toast "$WARN_TEXT$_more"
     elif [ "$TOAST_START" = "1" ]; then
         toast "12V battery $(fmt10 "$S_PCT10")%"
     fi

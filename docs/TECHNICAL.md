@@ -383,7 +383,10 @@ and parked periods, and works out for each:
 odd reading doesn't move it). The last 7 days are then compared with it, and
 the script prints Normal, Watch or Check battery with its reasons. Parks where
 the main battery was below 20 % are left out of the drain figures, since the
-car stops charging the 12V from it there. The thresholds are starting points
+car may stop charging the 12V from it there (owners' reports: 20 %, 10 % after
+an update; the manual only says it depends on the high-voltage battery's
+condition). A 12V warning under 20 % suggests plugging in (`MAIN_LOW`,
+`LowMain`). The thresholds are starting points
 to tune on real exports, not validated limits; `tests/test_analyze.py` only
 proves that the logic separates simulated healthy and failing batteries.
 

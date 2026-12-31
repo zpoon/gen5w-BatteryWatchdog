@@ -96,7 +96,7 @@ t_A() {
     grep -q '^pct10=640' "$T/state/status" || fail "A: last reading should be 64.0%"
     [ "$(grep -c ',start,' "$T/state/log.csv")" -eq 2 ] || fail "A: expected 2 sessions"
     grep -q '00000053,830' "$T/state/log.csv" || fail "A: first reading should be 83.0%"
-    grep -q 'dropped 19.0 pts while parked: 83.0% -> 64.0%, outside 53F' "$T/toasts" || fail "A: expected parked-drop warning toast"
+    grep -q 'dropped 19.0 pts while parked: 83.0% -> 64.0%, outside 12C' "$T/toasts" || fail "A: expected parked-drop warning toast"
     grep -q '^hv10=705$' "$T/state/status" || fail "A: main battery SOC should be 70.5%"
     grep -q '^temp_c=12$' "$T/state/status" || fail "A: outside temp should be 12 C"
     grep -q '^parked_min=0$' "$T/state/status" || fail "A: parked minutes should be recorded"
@@ -277,6 +277,27 @@ t_LW() {
     [ "$(grep -c 'battery low' "$T/state/warnings")" = 3 ] || fail "LW: the warning list should have the 3 shown"
     grep -q 'low again, already warned at 56.0%' "$T/out" || fail "LW: the log should say why there was no pop-up"
     rm -rf "$T"; echo "  LW low warning once until it drops further or recovers: ok"
+}
+
+# MB: with the main battery under 20 %, a 12V warning says to plug in; the outside temperature
+# is rounded as in the app, and in the car's unit
+t_MB() {
+    for _c in "F 10F" "C -12C"; do
+        T=$(mktemp -d); setup "$T"; echo 0000003b > "$T/socval"; echo 41180000 > "$T/hvval"     # 59 %, 9.5 %
+        [ "${_c%% *}" = C ] && _u=0x1 || _u=0x2
+        printf '  TempUnit : %s\n  OutTempC : 0x38\n' "$_u" > "$T/datc"; : > "$T/logcat"      # -12 C
+        run "$T" 3
+        grep -q "12V battery low: 59.0%, outside ${_c#* }. Main battery 9.5%: plug in" "$T/toasts" || fail "MB: ${_c%% *}: $(cat "$T/toasts")"
+        grep -q '^warn=.*Main battery' "$T/state/status" && fail "MB: the status leaves it to the app"
+        rm -rf "$T"
+    done
+    T=$(mktemp -d); setup "$T"; echo 0000003b > "$T/socval"; run "$T" 3                            # main battery 70.5 %
+    grep -q '12V battery low: 59.0%' "$T/toasts" || fail "MB: low warning"
+    grep -q 'Main battery' "$T/toasts" && fail "MB: nothing about a main battery at 70.5 %"
+    rm -rf "$T"
+    T=$(mktemp -d); setup "$T"; echo 41180000 > "$T/hvval"; run "$T" 3                             # 12V fine
+    grep -q 'Main battery' "$T/toasts" 2>/dev/null && fail "MB: no pop-up for the main battery alone"
+    rm -rf "$T"; echo "  MB low main battery with a 12V warning: says to plug in: ok"
 }
 
 # I1: with the ignition known, the head unit waking itself while parked (screen on,
@@ -911,7 +932,7 @@ t_K4() {
     rm -rf "$T"; echo "  K4 a replaced 12V starts fresh: ok"
 }
 
-CASES="A A2 B C D E F N O O2 Q Q2 R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 M3 M4 L1 L2 L3 K1 K2 K3 K4"
+CASES="A A2 B C D E F N O O2 Q Q2 R P M HA1 HA2 HA3 HA4 HA5 G1 G2 G3 HA6 HA7 HA8 W X LW MB S HA9 Z1 Z2 Z3 HA10 Z4 B1 B2 B3 B4 B5 B6 I1 I2 M1 M2 M3 M4 L1 L2 L3 K1 K2 K3 K4"
 OUT=$(mktemp -d)
 FAILED=""
 set -- $CASES

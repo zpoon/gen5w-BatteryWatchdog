@@ -78,6 +78,9 @@ public class ReportTest {
         String empty = Report.build(new ArrayList<long[]>(), "", 60, 15, -1, 0, -1, "?", "0.7.0", mon, ny);
         check(empty.contains("No drives have been recorded yet.") && empty.contains("None."), "empty report");
 
+        check(LowMain.text(95, true).startsWith("Main battery 9.5%: plug in"), "low main battery with a 12V warning: plug in");
+        check(LowMain.text(199, true) != null && LowMain.text(199, false) == null && LowMain.text(95, false) != null, "from 20 % with a warning, alone only under 10 %");
+        check(LowMain.text(200, true) == null && LowMain.text(-1, true) == null && LowMain.text(0, false) == null, "nothing at 20 % or more, or with no reading");
         if (fails > 0) { System.out.println(fails + " failed"); System.exit(1); }
         System.out.println("all passed");
     }
