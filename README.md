@@ -306,6 +306,11 @@ for example:
 
 > 12V dropped 16.0 pts while parked: 84.0% -> 68.0%, outside 34F
 
+If the main battery is also under 20%, the warning suggests plugging in: that
+low, the car may stop recharging the 12V while parked. Hyundai's manual gives
+no exact level; owners report 20%, and 10% on updated cars. In the app, the
+suggestion also shows by itself when the main battery is under 10%.
+
 Warnings also appear in amber in the app. Nothing is sent to your phone or the
 instrument cluster.
 

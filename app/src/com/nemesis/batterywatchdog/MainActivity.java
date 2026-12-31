@@ -665,11 +665,12 @@ public class MainActivity extends Activity {
 
         // banner: the latest warning, else a decode problem, else nothing
         boolean noRead = "no_reading".equals(state);
-        if (warn.length() > 0) setBanner("⚠  " + warn);
+        String main = "disabled".equals(state) ? null : LowMain.text(hv, warn.length() > 0);
+        if (warn.length() > 0) setBanner("⚠  " + warn + (main != null ? "\n" + main : ""));
         else if (notReported(status)) setBanner("Your car doesn't report its 12V battery level: none of the places it can come from "
             + "has given one. Nothing is wrong with the battery, but it can't be watched on this car. The main battery still shows.");
         else if (noRead) setBanner("The car gave no 12V level on the last reading. If this lasts, see Settings → Tools → Diagnostics.");
-        else setBanner(null);
+        else setBanner(main);
 
         // tile: parked time before this drive, and how the 12V changed meanwhile
         int pMin = parse(kv(status, "parked_min"), -1);
