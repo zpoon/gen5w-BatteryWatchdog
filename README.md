@@ -78,6 +78,12 @@ All data stays on the head unit.
 
 ## Compatibility
 
+**All Gen5W cars are compatible, on any firmware.** The app finds the car's readings by name in
+your own firmware, so it doesn't depend on a version. A few cars never report a 12V level: the app
+tells you if yours is one.
+
+Confirmed by owners so far:
+
 | Car | Head-unit firmware | Status |
 |---|---|---|
 | 2023 Hyundai Ioniq 5 SEL (US) | 260507 | Working |
@@ -90,11 +96,11 @@ All data stays on the head unit.
 | 2024 Kia EV6 Land AWD (Canada) | 260206 (`eng.vmadmin.20260206.060005`) | Working ([#19](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/19); numbers resolve by name) |
 | 2023 Kia EV6 Wind RWD (US) | 251120 (`eng.vmadmin.20251120.170936`), older firmware | Working ([#22](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/22)) |
 | 2022 Hyundai Ioniq 5 Long Range (Korea) | 260902 (`eng.vmadmin.20260902.180807`) | Working ([#21](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/21)) |
+| 2022 Hyundai Ioniq 5 Prestige AWD (Korea) | 261103 (`eng.vmadmin.20261103.164418`) | Working ([#40](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/40)) |
 
-Other Gen5W cars may work if their firmware provides the same values. On
-first launch the app checks your firmware automatically. Either way, please
-file a [firmware report](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/new?template=firmware-report.yml) so
-the table can grow. If it shows **Paused**, see [Safety](#safety).
+Not on the list? It should still work, and a
+[firmware report](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/new?template=firmware-report.yml)
+adds your car. If the app shows **Paused**, see [Safety](#safety).
 
 ## Requirements
 
@@ -372,7 +378,7 @@ number it hasn't checked:
    definition of the telematics service, and saves the numbers it finds
    together with your firmware version.
 2. If that isn't possible, it uses built-in numbers **only on firmware that has
-   been verified by hand** (see [Compatibility](#compatibility)).
+   been verified by hand** ([the list](package/known_firmware.txt)).
 3. Otherwise it shows **Paused** and reads nothing. Under **Settings → Tools** there's
    an option to use the built-in numbers anyway, for people who have checked
    their car as described in [docs/TECHNICAL.md](docs/TECHNICAL.md#porting-to-another-car-or-firmware).
@@ -417,16 +423,27 @@ or you recently worked on the 12V battery or fitted or removed a monitor such as
 the car's own battery sensor may have lost its connection. It's normally a small box on
 the 12V battery's negative (−) terminal, with a thin plug.
 
+> [!WARNING]
+> If you're not comfortable working on your car, take it to a professional. You do this at your
+> own risk: the maintainers of this project aren't responsible or liable for any damage or injury.
+
 1. Turn the car fully on (READY), wait a minute, then tap **Settings → Tools → Read sensor now**.
 2. Turn the car off. Check that the sensor's plug is pushed fully in and that the terminal
    clamp is snug. Don't overtighten it: that can damage the sensor.
-3. Check the sensor's fuse. Hyundai's 2022 Ioniq 5 manual (UK) lists it as **AMS**, 10A, in the
-   motor compartment fuse box. Other cars may differ, so go by the diagram in yours.
-4. Turn the car on and off once, then leave it locked with the hood closed for about
-   4 hours. The sensor can need that long to settle after it was disconnected. Then try step 1 again.
+3. Reset the sensor. With the car off, unplug anything wired to the 12V battery, such as a
+   dashcam. Disconnect the battery's negative (−) terminal for 5 minutes, then reconnect it firmly.
+   Keep the hood open and the key with you: without 12V power the doors and hood may not open
+   electrically. The clock and some settings may reset.
+4. Leave the car locked overnight, or for at least 4 hours, so the sensor can settle.
+5. Without pressing the brake, press the start button through ACC, ON and OFF three times. Then
+   start the car and try step 1 again.
 
-Still nothing? Ask a dealer to check for a 12V battery sensor fault. If you're not
-comfortable working around the battery, let a shop do steps 2 and 3.
+Steps 3 to 5 brought the reading back on a 2022 Ioniq 5
+([#40](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/40)).
+
+Still nothing? Check the sensor's fuse. Hyundai's 2022 Ioniq 5 manual (UK) lists it as **AMS**, 10A,
+in the motor compartment fuse box. Other cars may differ, so go by the diagram in yours. If the fuse
+is fine, ask a dealer to check for a 12V battery sensor fault.
 
 ### Service not starting
 

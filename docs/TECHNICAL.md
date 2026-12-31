@@ -316,11 +316,10 @@ For maintainers, adding a build:
 3. Append the line to `package/known_firmware.txt`, add a row to the README
    compatibility table, push, and publish a release (the `VERSION` file sets
    the version). CI runs the service and resolver tests on every push.
-4. For a new firmware **release** (not just another car on one already
-   listed), add it to `os=` in `package/NEMESIS.data`, e.g. `*.260507,*.260903,*.260206`.
-   NEMESIS matches it against `ro.build.product` (case-sensitive, `*` and `?`
-   wildcards) to colour the Package Store row: listed firmware shows as fully
-   compatible, anything else as partial, with a warning but still installable.
+
+`os=any` in `package/NEMESIS.data`: the Package Store shows every firmware as compatible, as the
+numbers are looked up by name on the unit. A firmware where that fails shows **Paused** and nothing
+is read, so listing versions there protected nothing.
 
 Builds where the app reports `resolved` don't need a `known_firmware.txt`
 entry (the lookup already works), but one doesn't hurt as a fallback.
