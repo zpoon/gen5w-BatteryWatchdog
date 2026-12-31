@@ -423,28 +423,27 @@ or you recently worked on the 12V battery or fitted or removed a monitor such as
 the car's own battery sensor may have lost its connection. It's normally a small box on
 the 12V battery's negative (−) terminal, with a thin plug.
 
+> [!WARNING]
+> If you're not comfortable working on your car, take it to a professional. You do this at your
+> own risk: the maintainers of this project aren't responsible or liable for any damage or injury.
+
 1. Turn the car fully on (READY), wait a minute, then tap **Settings → Tools → Read sensor now**.
 2. Turn the car off. Check that the sensor's plug is pushed fully in and that the terminal
    clamp is snug. Don't overtighten it: that can damage the sensor.
-3. Check the sensor's fuse. Hyundai's 2022 Ioniq 5 manual (UK) lists it as **AMS**, 10A, in the
-   motor compartment fuse box. Other cars may differ, so go by the diagram in yours.
-4. Turn the car on and off once, then leave it locked with the hood closed for about
-   4 hours. The sensor can need that long to settle after it was disconnected. Then try step 1 again.
+3. Reset the sensor. With the car off, unplug anything wired to the 12V battery, such as a
+   dashcam. Disconnect the battery's negative (−) terminal for 5 minutes, then reconnect it firmly.
+   Keep the hood open and the key with you: without 12V power the doors and hood may not open
+   electrically. The clock and some settings may reset.
+4. Leave the car locked overnight, or for at least 4 hours, so the sensor can settle.
+5. Without pressing the brake, press the start button through ACC, ON and OFF three times. Then
+   start the car and try step 1 again.
 
-Still nothing? One owner got the reading back by resetting the sensor
-([#40](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/40), a 2022 Ioniq 5). He did all of
-this together, so it isn't known which part did it:
+Steps 3 to 5 brought the reading back on a 2022 Ioniq 5
+([#40](https://github.com/zpoon/gen5w-BatteryWatchdog/issues/40)).
 
-1. Unplug anything wired to the 12V battery, such as a dashcam.
-2. With the car off, disconnect the 12V battery's negative (−) terminal for 5 minutes, then
-   reconnect it firmly. This can reset the clock and some settings. Keep the hood open and the
-   key with you: without 12V power the doors and hood may not open electrically.
-3. Leave the car locked overnight.
-4. Without pressing the brake, press the start button through ACC, ON and OFF three times.
-   Then start the car and check the reading.
-
-If that doesn't help, ask a dealer to check for a 12V battery sensor fault. If you're not
-comfortable working around the battery, let a shop do any of this.
+Still nothing? Check the sensor's fuse. Hyundai's 2022 Ioniq 5 manual (UK) lists it as **AMS**, 10A,
+in the motor compartment fuse box. Other cars may differ, so go by the diagram in yours. If the fuse
+is fine, ask a dealer to check for a 12V battery sensor fault.
 
 ### Service not starting
 
